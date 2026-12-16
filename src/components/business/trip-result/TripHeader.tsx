@@ -13,6 +13,7 @@ import { generateTripPDF } from '@/lib/pdfGenerator';
 import { tripService } from '@/services/trip';
 import LandmarkImage from '@/components/business/landmark/LandmarkImage';
 import UpgradeModal from '@/components/ui/UpgradeModal';
+import { useGuestConversionGate } from '@/hooks/useGuestConversionGate';
 
 function toSlug(destination: string): string {
     return destination.split(',')[0].trim().toLowerCase().replace(/\s+/g, '-');
@@ -44,6 +45,7 @@ export default function TripHeader({
     const activePlan = planState || plan;
     const router = useRouter();
     const { getToken, userId } = useAuth();
+    const { requireAuthForAction } = useGuestConversionGate();
     const [mounted, setMounted] = React.useState(false);
     React.useEffect(() => { setMounted(true); }, []);
 
@@ -57,39 +59,46 @@ export default function TripHeader({
     }, [data.is_saved, isHistoryView]);
 
     const handleSaveTrip = async () => {
+        if (!requireAuthForAction(
+            { type: 'save' },
+            'Masuk gratis untuk menyimpan rencana perjalananmu ke akun ✨'
+        )) {
+            return;
+        }
         setIsSaving(true);
         try {
             const token = await getToken();
             if (!token) {
-                const tripId = trip.id || (trip as any).ID || '';
-                if (tripId) localStorage.setItem('pending_trip_id', tripId);
-                router.push(`/sign-in?redirect_url=${encodeURIComponent(window.location.href)}`);
+                requireAuthForAction({ type: 'save' });
                 return;
             }
             const tripId = trip.id || (trip as any).ID || '';
-            if (!tripId) { toast.error('Trip ID is missing.'); return; }
-            await tripService.saveTrip({
-                id: tripId,
+            const saved = await tripService.saveTrip({
+                id: tripId || undefined,
+                client_draft_id: tripId || undefined,
                 user_id: userId || '',
                 destination: trip.destination,
-                origin: trip.origin,
+                origin: trip.origin || 'Jakarta',
                 start_date: trip.start_date ?? '',
                 trip_days: trip.trip_days,
-                style: trip.style,
-                budget: trip.budget,
+                style: trip.style || '',
+                budget: trip.budget || 0,
                 budget_range: trip.budget_range || '',
                 plan_data: activePlan,
-            } as any, token);
+            }, token);
             setIsSaved(true);
             onSaveSuccess?.();
-            toast.success('Trip secured!');
+            toast.success('Trip berhasil disimpan! ✨');
+            if (saved?.trip_id && !isHistoryView) {
+                router.replace(`/trips/${saved.trip_id}`);
+            }
         } catch (error: any) {
             if (error.response?.status === 403 && error.response?.data?.error === 'quota_exceeded') {
                 trackEventAction('paywall_shown', { trigger: 'trip_save' });
-                toast.error('Limit Reached 🚫', { description: error.response.data.message });
+                toast.error('Kuota Tercapai 🚫', { description: error.response.data.message });
                 return;
             }
-            toast.error('Failed to save trip.');
+            toast.error('Gagal menyimpan trip.');
         } finally {
             setIsSaving(false);
         }
@@ -110,7 +119,13 @@ export default function TripHeader({
     };
 
     const handleExportPDF = async () => {
-        const toastId = toast.loading('Verifying PRO Status...');
+        if (!requireAuthForAction(
+            { type: 'pdf' },
+            'Masuk terlebih dahulu untuk mengekspor PDF (Fitur PRO)'
+        )) {
+            return;
+        }
+        const toastId = toast.loading('Memverifikasi status PRO...');
         try {
             const token = await getToken();
             if (!token) throw new Error('Not authenticated');
@@ -182,7 +197,7 @@ export default function TripHeader({
                         if (fromSameOrigin) {
                             router.back();
                         } else {
-                            router.push('/dashboard');
+                            router.push(userId ? '/dashboard' : '/explore');
                         }
                     }}
                     className="w-9 h-9 rounded-full bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center transition-colors active:scale-95"
@@ -195,6 +210,7 @@ export default function TripHeader({
                     {/* Save button — only if not owner/saved */}
                     {!(isSaved || isOwner) && (
                         <button
+                            id="save-trip-btn"
                             onClick={handleSaveTrip}
                             disabled={isSaving}
                             className="h-9 px-3.5 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors active:scale-95"

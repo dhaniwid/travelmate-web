@@ -1,77 +1,170 @@
-import React, { useState } from 'react';
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
 import { PackingItem } from '@/types/trip';
 import { CheckCircle2, Circle, Luggage } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import EmptyState from '@/components/ui/EmptyState';
 
 interface PackingListWidgetProps {
+    tripId?: string;
     packingList: PackingItem[];
     className?: string;
+    onBeforeToggle?: () => boolean;
 }
 
-const PackingListWidget: React.FC<PackingListWidgetProps> = ({ packingList, className }) => {
-    // Local state to track checked items
-    // Key format: "categoryIndex-itemIndex"
+export default function PackingListWidget({
+    tripId,
+    packingList,
+    className,
+    onBeforeToggle,
+}: PackingListWidgetProps) {
+    const storageKey = tripId ? `miru_packing_${tripId}` : null;
     const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+    const [hydrated, setHydrated] = useState(false);
+
+    // Load checked state from localStorage
+    useEffect(() => {
+        if (!storageKey || typeof window === 'undefined') {
+            setHydrated(true);
+            return;
+        }
+        try {
+            const raw = localStorage.getItem(storageKey);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    setCheckedItems(parsed);
+                }
+            }
+        } catch {
+            // ignore corrupted storage
+        } finally {
+            setHydrated(true);
+        }
+    }, [storageKey]);
+
+    // Persist checked state to localStorage
+    useEffect(() => {
+        if (!hydrated || !storageKey || typeof window === 'undefined') return;
+        try {
+            localStorage.setItem(storageKey, JSON.stringify(checkedItems));
+        } catch {
+            // ignore QuotaExceededError
+        }
+    }, [checkedItems, hydrated, storageKey]);
+
+    const { totalCount, checkedCount } = useMemo(() => {
+        let total = 0;
+        let checked = 0;
+        (packingList || []).forEach((cat, catIdx) => {
+            (cat.items || []).forEach((_, itemIdx) => {
+                total++;
+                if (checkedItems[`${catIdx}-${itemIdx}`]) checked++;
+            });
+        });
+        return { totalCount: total, checkedCount: checked };
+    }, [packingList, checkedItems]);
 
     const toggleItem = (categoryIdx: number, itemIdx: number) => {
+        if (onBeforeToggle && !onBeforeToggle()) {
+            return;
+        }
         const key = `${categoryIdx}-${itemIdx}`;
         setCheckedItems(prev => ({
             ...prev,
-            [key]: !prev[key]
+            [key]: !prev[key],
         }));
     };
 
     if (!packingList || packingList.length === 0) {
         return (
-            <EmptyState
-                icon={Luggage}
-                title="Packing list pending"
-                description="We'll generate a tailored packing list once your destination and weather data is locked in."
-                className="bg-transparent border-none p-0"
-            />
+            <div className={cn('bg-white border border-zinc-200 rounded-xl p-4 flex items-center gap-3', className)}>
+                <div className="w-9 h-9 rounded-lg bg-zinc-100 border border-zinc-200 flex items-center justify-center shrink-0">
+                    <Luggage className="w-4 h-4 text-zinc-500" />
+                </div>
+                <div className="flex-1 min-w-0">
+                    <p className="text-[13px] font-bold text-zinc-900">Daftar bawaan sedang disiapkan</p>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                        Miru menyusun checklist perlengkapan sesuai cuaca &amp; aktivitas destinasimu.
+                    </p>
+                </div>
+            </div>
         );
     }
 
+    const progressPct = totalCount > 0 ? Math.round((checkedCount / totalCount) * 100) : 0;
+
     return (
-        <div className={cn("bg-slate-50 rounded-xl p-6 border border-slate-100", className)}>
-            <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 rounded-full bg-emerald-100 flex items-center justify-center">
-                    <Luggage className="w-5 h-5 text-emerald-600" />
+        <div className={cn('bg-white border border-zinc-200 rounded-xl p-4 space-y-4', className)}>
+            {/* Header + progress */}
+            <div className="space-y-2.5">
+                <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-teal-50 border border-teal-200/80 flex items-center justify-center shrink-0">
+                        <Luggage className="w-4 h-4 text-teal-600" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                        <p className="text-[14px] font-bold text-zinc-950 leading-tight">Checklist Bawaan</p>
+                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                            Disesuaikan dengan cuaca &amp; rencana aktivitasmu
+                        </p>
+                    </div>
+                    <span className="text-[11px] font-bold text-zinc-900 bg-zinc-100 border border-zinc-200 px-2.5 py-1 rounded-full shrink-0">
+                        {checkedCount}/{totalCount} siap
+                    </span>
                 </div>
-                <div>
-                    <h3 className="text-lg font-bold text-slate-800">Review Packing List</h3>
-                    <p className="text-sm text-slate-500">Based on your destination's weather & activities.</p>
+
+                {/* Progress bar */}
+                <div className="h-1.5 w-full rounded-full bg-zinc-100 overflow-hidden">
+                    <div
+                        className="h-full rounded-full bg-teal-600 transition-all duration-300"
+                        style={{ width: `${progressPct}%` }}
+                    />
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Category grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {packingList.map((category, catIdx) => (
-                    <div key={catIdx} className="bg-white rounded-lg p-4 shadow-sm border border-slate-100/50">
-                        <h4 className="text-sm font-bold text-slate-700 uppercase tracking-wider mb-3 pb-2 border-b border-slate-50">
+                    <div
+                        key={catIdx}
+                        className="bg-zinc-50/70 rounded-xl p-3.5 border border-zinc-200/80"
+                    >
+                        <h4 className="text-[11px] font-bold text-zinc-500 uppercase tracking-wider mb-2.5 pb-1.5 border-b border-zinc-200/80">
                             {category.category}
                         </h4>
-                        <ul className="space-y-2">
-                            {category.items.map((item, itemIdx) => {
-                                const isChecked = checkedItems[`${catIdx}-${itemIdx}`];
+                        <ul className="space-y-1.5">
+                            {(category.items || []).map((item, itemIdx) => {
+                                const isChecked = !!checkedItems[`${catIdx}-${itemIdx}`];
                                 return (
-                                    <li
-                                        key={itemIdx}
-                                        onClick={() => toggleItem(catIdx, itemIdx)}
-                                        className="flex items-start gap-3 cursor-pointer group hover:bg-slate-50 p-1.5 rounded-md transition-colors"
-                                    >
-                                        <div className={cn(
-                                            "w-5 h-5 mt-0.5 flex-shrink-0 transition-colors",
-                                            isChecked ? "text-emerald-500" : "text-slate-300 group-hover:text-slate-400"
-                                        )}>
-                                            {isChecked ? <CheckCircle2 className="w-full h-full" /> : <Circle className="w-full h-full" />}
-                                        </div>
-                                        <span className={cn(
-                                            "text-sm transition-all",
-                                            isChecked ? "text-slate-400 line-through decoration-slate-300" : "text-slate-600 group-hover:text-slate-800"
-                                        )}>
-                                            {item}
-                                        </span>
+                                    <li key={itemIdx}>
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleItem(catIdx, itemIdx)}
+                                            className="w-full flex items-start gap-2.5 text-left py-1 px-1.5 rounded-lg hover:bg-white transition-colors group"
+                                        >
+                                            <span
+                                                className={cn(
+                                                    'w-4 h-4 mt-0.5 shrink-0 transition-colors',
+                                                    isChecked ? 'text-teal-600' : 'text-zinc-300 group-hover:text-zinc-500'
+                                                )}
+                                            >
+                                                {isChecked ? (
+                                                    <CheckCircle2 className="w-4 h-4" />
+                                                ) : (
+                                                    <Circle className="w-4 h-4" />
+                                                )}
+                                            </span>
+                                            <span
+                                                className={cn(
+                                                    'text-[12px] font-medium leading-snug transition-all',
+                                                    isChecked
+                                                        ? 'text-zinc-400 line-through decoration-zinc-300'
+                                                        : 'text-zinc-800 group-hover:text-zinc-950'
+                                                )}
+                                            >
+                                                {item}
+                                            </span>
+                                        </button>
                                     </li>
                                 );
                             })}
@@ -81,6 +174,4 @@ const PackingListWidget: React.FC<PackingListWidgetProps> = ({ packingList, clas
             </div>
         </div>
     );
-};
-
-export default PackingListWidget;
+}

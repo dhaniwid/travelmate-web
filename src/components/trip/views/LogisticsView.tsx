@@ -13,6 +13,8 @@ import { activateFlightGuardian, getFlightAlertStatus, deactivateFlightAlert } f
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { getHotelSearchLink } from '@/utils/booking';
+import { useGuestConversionGate } from '@/hooks/useGuestConversionGate';
+import PackingListWidget from '@/components/business/trip-result/PackingListWidget';
 
 interface LogisticsViewProps {
     trip: Trip;
@@ -60,7 +62,8 @@ function DarkSkeleton({ className }: { className?: string }) {
 // ── main component ────────────────────────────────────────────────────────────
 
 export default function LogisticsView({ trip, plan, isPro = false, onUpgrade }: LogisticsViewProps) {
-    const { getToken } = useAuth();
+    const { getToken, isSignedIn } = useAuth();
+    const { requireAuthForAction } = useGuestConversionGate();
 
     // ── Transport state ──
     const [originInput, setOriginInput] = useState('');
@@ -76,6 +79,12 @@ export default function LogisticsView({ trip, plan, isPro = false, onUpgrade }: 
     const handleSearchTransport = async () => {
         const origin = originInput.trim();
         if (!origin) return;
+        if (!requireAuthForAction(
+            { type: 'save' },
+            'Masuk gratis untuk menyimpan trip & mencari opsi transportasi lengkap'
+        )) {
+            return;
+        }
         setTransportLoading(true);
         setTransportError('');
         try {
@@ -110,7 +119,7 @@ export default function LogisticsView({ trip, plan, isPro = false, onUpgrade }: 
     const [fgChecked, setFgChecked] = useState(false);
 
     React.useEffect(() => {
-        if (!trip.id || fgChecked) return;
+        if (!trip.id || !isSignedIn || fgChecked) return;
         setFgChecked(true);
         (async () => {
             try {
@@ -120,7 +129,7 @@ export default function LogisticsView({ trip, plan, isPro = false, onUpgrade }: 
                 if (active) { setFgAlert(active); setFgActive(true); }
             } catch { /* silent */ }
         })();
-    }, [trip.id]);
+    }, [trip.id, isSignedIn]);
 
     const handleActivateFG = async () => {
         setFgLoading(true);
@@ -425,9 +434,24 @@ export default function LogisticsView({ trip, plan, isPro = false, onUpgrade }: 
                 </section>
             )}
 
-            {/* ── 4. ESSENTIALS ────────────────────────────────── */}
+            {/* ── 4. PACKING CHECKLIST (Free Retention Hook) ──── */}
             <section>
-                <SectionLabel>Essentials</SectionLabel>
+                <SectionLabel>Packing Checklist</SectionLabel>
+                <PackingListWidget
+                    tripId={trip.id}
+                    packingList={plan.packing_list || []}
+                    onBeforeToggle={() =>
+                        requireAuthForAction(
+                            { type: 'packing' },
+                            'Masuk gratis untuk menyimpan trip & menandai checklist bawaanmu ✨'
+                        )
+                    }
+                />
+            </section>
+
+            {/* ── 5. ESSENTIALS ────────────────────────────────── */}
+            <section>
+                <SectionLabel>Info Penting</SectionLabel>
 
                 {essentialsLoading ? (
                     <div className="bg-white border border-zinc-200 rounded-xl p-4 space-y-3">

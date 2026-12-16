@@ -31,6 +31,7 @@ import UpgradeModal from '@/components/ui/UpgradeModal';
 
 import { updateTripPreferences } from '@/actions/preferences';
 import { useSubscription } from '@/hooks/useSubscription';
+import { useGuestConversionGate } from '@/hooks/useGuestConversionGate';
 
 interface TripResultProps {
     data: TripResponse;
@@ -46,6 +47,7 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
     const [currentTrip, setCurrentTrip] = React.useState<Trip>(trip);
     const { userId, getToken } = useAuth();
     const { subscription } = useSubscription();
+    const { requireAuthForAction } = useGuestConversionGate();
     const router = useRouter();
     const searchParams = useSearchParams();
 
@@ -86,6 +88,8 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
     const [enrichmentStatus, setEnrichmentStatus] = React.useState(trip.enrichment_status || initialStatus);
 
     useEffect(() => {
+        // Guest preview drafts are stateless (not in DB) — never poll protected GET /trips/:id
+        if (!isSavedView) return;
         const isComplete = itineraryStatus === 'completed' && enrichmentStatus === 'completed';
         if (isComplete) return;
 
@@ -234,17 +238,46 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
         });
     };
 
+    // Resume pending action after Guest -> Clerk Sign-In handover (e.g. ?pending=swap&day=1&idx=0)
+    const pendingHandledRef = React.useRef(false);
+    useEffect(() => {
+        if (!isSavedView || !userId || pendingHandledRef.current) return;
+        const pending = searchParams.get('pending');
+        if (!pending) return;
+        pendingHandledRef.current = true;
+
+        if (pending === 'swap') {
+            const day = parseInt(searchParams.get('day') || '1', 10);
+            const idx = parseInt(searchParams.get('idx') || '0', 10);
+            const dayPlan = currentPlan.itinerary?.find((d: ItineraryItem) => d.day === day);
+            if (dayPlan && dayPlan.activities[idx]) {
+                setActiveDay(day);
+                setActiveActivity({ day, index: idx, data: dayPlan.activities[idx] });
+                setIsReplaceOpen(true);
+            }
+        } else if (pending === 'share') {
+            setIsShareOpen(true);
+        }
+    }, [isSavedView, userId, searchParams, currentPlan.itinerary]);
+
     const handleReplace = (day: number, index: number) => {
+        if (!requireAuthForAction(
+            { type: 'swap', day, index },
+            'Masuk gratis untuk menyimpan trip & mengganti aktivitas dengan Magic Swap ✨'
+        )) {
+            return;
+        }
+
         const aiEditsUsed = (currentTrip as any).ai_edits_used || 0;
         const isPro = subscription?.subscription_tier === 'PRO';
 
-        if (!isPro && aiEditsUsed >= 3) {
+        if (!isPro && aiEditsUsed >= 2) {
             setUpgradeContent({
-                title: "Quota Reached! ✨",
-                message: "You've used all free AI edits. Upgrade to swap unlimited activities instantly!"
+                title: "Kuota Magic Swap Tercapai ✨",
+                message: "Kamu sudah memakai 2x Magic Swap gratis di trip ini. Upgrade PRO Trip Pass untuk ganti aktivitas tanpa batas!"
             });
             setIsUpgradeOpen(true);
-            toast.error("You've used all free AI edits. Upgrade for unlimited swaps.");
+            toast.error("Jatah 2x Magic Swap gratis habis. Upgrade PRO untuk swap tanpa batas.");
             return;
         }
 
@@ -256,7 +289,14 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
     };
 
     const handleDelete = async (day: number, index: number) => {
-        if (!window.confirm("Are you sure you want to remove this activity?")) return;
+        if (!requireAuthForAction(
+            { type: 'delete', day, index },
+            'Masuk gratis untuk menyimpan dan mengedit rencana perjalananmu'
+        )) {
+            return;
+        }
+
+        if (!window.confirm("Yakin ingin menghapus aktivitas ini?")) return;
 
         // 1. Optimistic Update
         const oldItinerary = currentPlan.itinerary;
@@ -301,6 +341,12 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
     };
 
     const handleAddBelow = (day: number, index: number, time: string) => {
+        if (!requireAuthForAction(
+            { type: 'add', day, index },
+            'Masuk gratis untuk menambahkan aktivitas ke rencana perjalananmu'
+        )) {
+            return;
+        }
         setAddTarget({ day, index, initialTime: time });
         setIsAddOpen(true);
     };
@@ -402,29 +448,37 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
                         token
                     );
 
-                    toast.success(`Switched to ${alt.activity}!`);
+                    toast.success(`Diganti ke ${alt.activity}!`);
 
-                    // Quota Notification for FREE users
+                    // Quota Notification for FREE users (2x max per trip)
                     const isPro = subscription?.subscription_tier === 'PRO';
                     const nextQuota = ((currentTrip as any).ai_edits_used || 0) + 1;
                     if (!isPro) {
-                        if (nextQuota < 3) {
-                            toast.info(`${3 - nextQuota} Free AI Edits left`, { icon: '✨' });
-                        } else if (nextQuota === 3) {
-                            toast.success("Last free AI edit used! Upgrade for unlimited swaps.", { icon: '✨' });
+                        if (nextQuota < 2) {
+                            toast.info(`Tersisa ${2 - nextQuota}x Magic Swap gratis di trip ini`, { icon: '✨' });
+                        } else if (nextQuota === 2) {
+                            toast.info("Jatah 2x Magic Swap gratis terpakai. Upgrade PRO untuk swap tanpa batas!", { icon: '✨' });
                         }
                     }
 
                     // Update local trip state to reflect new quota
                     setCurrentTrip(prev => ({ ...(prev as any), ai_edits_used: nextQuota } as Trip));
                 } else {
-                    toast.success(`Switched to ${alt.activity}! (Local only for draft)`);
+                    toast.success(`Diganti ke ${alt.activity}! (Draf lokal)`);
                 }
-            } catch (err) {
+            } catch (err: any) {
                 console.error(err);
                 // Rollback if failed
                 setCurrentPlan(prev => ({ ...prev, itinerary: oldItinerary }));
-                toast.error("Failed to save change to database. Reverting...");
+                if (err?.response?.status === 403 || err?.response?.data?.code === 'swap_limit_reached') {
+                    setUpgradeContent({
+                        title: "Kuota Magic Swap Tercapai ✨",
+                        message: err?.response?.data?.message || "Upgrade PRO Trip Pass untuk ganti aktivitas tanpa batas!",
+                    });
+                    setIsUpgradeOpen(true);
+                    return;
+                }
+                toast.error("Gagal menyimpan perubahan ke database. Mengembalikan jadwal...");
             }
         });
     };
@@ -471,7 +525,11 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
                 isSaving={isUpdating}
                 isHistoryView={isSavedView}
                 onSave={handleSaveTrigger}
-                onShare={() => setIsShareOpen(true)}
+                onShare={() => {
+                    if (requireAuthForAction({ type: 'share' }, 'Masuk gratis untuk menyimpan & membagikan trip ini')) {
+                        setIsShareOpen(true);
+                    }
+                }}
             />
 
             {/* 1. Hero Header — compact light */}
@@ -481,7 +539,11 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
                 totalBudget={(currentPlan as any).total || 0}
                 isHistoryView={isSavedView}
                 onSaveSuccess={() => setIsSaved(true)}
-                onShare={() => setIsShareOpen(true)}
+                onShare={() => {
+                    if (requireAuthForAction({ type: 'share' }, 'Masuk gratis untuk menyimpan & membagikan trip ini')) {
+                        setIsShareOpen(true);
+                    }
+                }}
                 preferences={preferences}
                 compact={true}
             />
@@ -536,8 +598,10 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
                             </div>
                             <Button
                                 onClick={() => {
-                                    localStorage.setItem('pending_claim_trip_id', trip.id);
-                                    router.push('/sign-up');
+                                    requireAuthForAction(
+                                        { type: 'save' },
+                                        'Masuk gratis untuk menyimpan rencana perjalanan ini ke akunmu ✨'
+                                    );
                                 }}
                                 className="bg-white hover:bg-zinc-100 text-zinc-950 font-bold px-6 rounded-xl transition-all text-xs whitespace-nowrap"
                             >
@@ -637,6 +701,15 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
                 tripId={trip.id}
                 currentUserRole={currentUserRole}
                 currentUserId={userId || undefined}
+                isPro={subscription?.subscription_tier === 'PRO'}
+                onUpgrade={() => {
+                    setIsShareOpen(false);
+                    setUpgradeContent({
+                        title: "Kolaborasi Trip Bareng Teman 🤝",
+                        message: "Undang editor atau viewer untuk menyusun itinerary bareng. Fitur eksklusif PRO Trip Pass!",
+                    });
+                    setIsUpgradeOpen(true);
+                }}
             />
 
             {

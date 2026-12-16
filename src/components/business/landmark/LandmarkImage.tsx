@@ -13,6 +13,10 @@ interface Props {
     alt?: string;
     className?: string;
     dark?: boolean;
+    /** Dynamic hero image URL from /api/v1/discovery (DB image_url / Wikimedia / Google) */
+    imageUrl?: string | null;
+    /** When true, holds the skeleton shimmer while parent fetches imageUrl instead of calling /landmarks prematurely */
+    isExternalLoading?: boolean;
 }
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8889/api/v1').replace(/\/+$/, '');
@@ -85,16 +89,42 @@ const SIZE_STYLES: Record<Size, string> = {
     header: 'w-full aspect-[16/9] rounded-2xl overflow-hidden',
 };
 
-export default function LandmarkImage({ slug, mood = 'auto', size = 'card', alt, className = '', dark = true }: Props) {
+export default function LandmarkImage({
+    slug,
+    mood = 'auto',
+    size = 'card',
+    alt,
+    className = '',
+    dark = true,
+    imageUrl,
+    isExternalLoading = false,
+}: Props) {
     const resolvedMood = resolveMood(mood);
     const variant = resolvedMood; // variant = mood for the backend
+    const trimmedExternalUrl = imageUrl?.trim() || null;
     const staticPath = getStaticLandmarkPath(slug, variant);
+    const initialPath = trimmedExternalUrl ?? staticPath;
 
-    const [status, setStatus] = useState<Status>(staticPath ? 'ready' : 'loading');
+    const [status, setStatus] = useState<Status>(initialPath ? 'ready' : 'loading');
     const [pollCount, setPollCount] = useState(0);
-    const [imagePath, setImagePath] = useState<string | null>(staticPath);
+    const [imagePath, setImagePath] = useState<string | null>(initialPath);
 
     useEffect(() => {
+        // 1. Prioritize dynamic hero image_url from /api/v1/discovery DB cache / Wikimedia
+        if (trimmedExternalUrl) {
+            setImagePath(trimmedExternalUrl);
+            setStatus('ready');
+            return;
+        }
+
+        // 2. While discovery is still loading for a non-bundled city, hold shimmer skeleton (avoid premature 400 error box)
+        if (isExternalLoading) {
+            setImagePath(null);
+            setStatus('loading');
+            return;
+        }
+
+        // 3. Pre-bundled local WebP or curated scenic fallback
         const directPath = getStaticLandmarkPath(slug, variant);
         if (directPath) {
             setImagePath(directPath);
@@ -102,6 +132,7 @@ export default function LandmarkImage({ slug, mood = 'auto', size = 'card', alt,
             return;
         }
 
+        // 4. Fallback to backend /landmarks/:slug/:variant; if unavailable, use scenic fallback instead of error box
         let cancelled = false;
         let pollTimer: ReturnType<typeof setTimeout> | null = null;
         const normalizedSlug = normalizeLandmarkSlug(slug);
@@ -116,7 +147,7 @@ export default function LandmarkImage({ slug, mood = 'auto', size = 'card', alt,
 
                 if (res.status === 200) {
                     const data = await res.json();
-                    setImagePath(data.path ?? null);
+                    setImagePath(data.path ?? DEFAULT_FALLBACK_URL);
                     setStatus('ready');
                     return;
                 }
@@ -128,9 +159,13 @@ export default function LandmarkImage({ slug, mood = 'auto', size = 'card', alt,
                     return;
                 }
 
-                setStatus('error');
+                setImagePath(DEFAULT_FALLBACK_URL);
+                setStatus('ready');
             } catch {
-                if (!cancelled) setStatus('error');
+                if (!cancelled) {
+                    setImagePath(DEFAULT_FALLBACK_URL);
+                    setStatus('ready');
+                }
             }
         }
 
@@ -142,7 +177,7 @@ export default function LandmarkImage({ slug, mood = 'auto', size = 'card', alt,
             cancelled = true;
             if (pollTimer) clearTimeout(pollTimer);
         };
-    }, [slug, variant]);
+    }, [slug, variant, trimmedExternalUrl, isExternalLoading]);
 
     const containerClass = `${SIZE_STYLES[size]} relative ${className}`;
 
@@ -156,8 +191,9 @@ export default function LandmarkImage({ slug, mood = 'auto', size = 'card', alt,
                     style={size === 'header' ? { objectPosition: 'center 20%' } : undefined}
                     loading="lazy"
                     onError={() => {
-                        if (imagePath !== DEFAULT_FALLBACK_URL) {
-                            setImagePath(DEFAULT_FALLBACK_URL);
+                        const fallback = staticPath && imagePath !== staticPath ? staticPath : DEFAULT_FALLBACK_URL;
+                        if (imagePath !== fallback) {
+                            setImagePath(fallback);
                         } else {
                             setStatus('error');
                         }

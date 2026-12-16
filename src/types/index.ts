@@ -22,8 +22,9 @@ export interface HubDetails {
 }
 
 export interface PlaceHighlight {
-    title: string;
-    image_prompt: string;
+    name?: string;
+    title?: string;
+    image_prompt?: string;
     type: string;
     hook: string;
 }
@@ -31,6 +32,7 @@ export interface PlaceHighlight {
 export interface DiscoveryResponse {
     city: string;
     tagline: string;
+    image_url?: string;
     vibes: string[];
     highlights: PlaceHighlight[];
     culinary_signature: CulinarySignature[];

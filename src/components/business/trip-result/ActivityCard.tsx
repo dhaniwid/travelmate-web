@@ -16,6 +16,7 @@ interface ActivityCardProps {
     onReplace?: () => void;
     onDelete?: () => void;
     onAddBelow?: (time: string) => void;
+    onTimeChange?: (newTime: string) => void;
     onEnrich?: (enriched: Activity) => void;
     className?: string;
     destinationName: string;
@@ -50,6 +51,7 @@ export default function ActivityCard({
     onReplace,
     onDelete,
     onAddBelow,
+    onTimeChange,
     onEnrich,
     className,
     destinationName,
@@ -61,7 +63,7 @@ export default function ActivityCard({
     isPro = false,
     aiEditsUsed = 0,
 }: ActivityCardProps) {
-    const { getToken } = useAuth();
+    const { getToken, isSignedIn } = useAuth();
     const [activity, setActivity] = React.useState<Activity>(initialActivity);
     const [isInternalLoading, setIsInternalLoading] = React.useState(false);
     const [hasAttemptedEnrichment, setHasAttemptedEnrichment] = React.useState(false);
@@ -71,11 +73,15 @@ export default function ActivityCard({
 
     const isHiddenGem = forcedIsHiddenGem ?? activity.is_hidden_gem;
 
-    React.useEffect(() => { setActivity(initialActivity); }, [initialActivity]);
+    React.useEffect(() => {
+        setActivity(initialActivity);
+        setUserSetTime(null);
+    }, [initialActivity]);
 
-    // Lazy enrichment on expand
+    // Lazy enrichment on expand (authenticated users only; guests use cached place_library + Unsplash fallback)
     React.useEffect(() => {
         if (
+            isSignedIn &&
             isExpanded &&
             activity.is_skeleton &&
             !hasAttemptedEnrichment &&
@@ -85,7 +91,7 @@ export default function ActivityCard({
         ) {
             handleEnrichment();
         }
-    }, [isExpanded, activity.is_skeleton, hasAttemptedEnrichment, tripId, dayIndex, activityIndex]);
+    }, [isSignedIn, isExpanded, activity.is_skeleton, hasAttemptedEnrichment, tripId, dayIndex, activityIndex]);
 
     const handleEnrichment = async () => {
         if (!tripId) return;
@@ -144,8 +150,17 @@ export default function ActivityCard({
         return destinationName;
     })();
 
-    const tod = TIME_OF_DAY(activity.time);
+    const displayTime = userSetTime || activity.time;
+    const tod = TIME_OF_DAY(displayTime);
     const imageUrl = activity.image_url || fallbackImageUrl;
+
+    const commitTimeChange = (newTime: string | null) => {
+        setIsSettingTime(false);
+        if (newTime && newTime !== activity.time) {
+            setActivity(prev => ({ ...prev, time: newTime }));
+            onTimeChange?.(newTime);
+        }
+    };
 
     return (
         <div
@@ -196,11 +211,11 @@ export default function ActivityCard({
                                 <span className={cn('text-[11px] font-bold uppercase tracking-wide', tod.color)}>
                                     {tod.label}
                                 </span>
-                                {userSetTime && (
+                                {displayTime && (
                                     <>
                                         <span className="text-zinc-300 text-xs">·</span>
                                         <span className="flex items-center gap-0.5 text-[11px] font-semibold text-zinc-700">
-                                            <Clock className="w-2.5 h-2.5" /> {userSetTime}
+                                            <Clock className="w-2.5 h-2.5" /> {displayTime}
                                         </span>
                                     </>
                                 )}
@@ -290,12 +305,18 @@ export default function ActivityCard({
                                     <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
                                         <input
                                             type="time"
-                                            defaultValue={userSetTime || ''}
+                                            defaultValue={displayTime || ''}
                                             autoFocus
                                             className="h-7 px-2 text-[11px] font-semibold rounded-full border border-zinc-300 bg-white text-zinc-950 focus:outline-none focus:ring-1 focus:ring-zinc-950"
                                             onChange={e => setUserSetTime(e.target.value || null)}
-                                            onBlur={() => setIsSettingTime(false)}
-                                            onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') setIsSettingTime(false); }}
+                                            onBlur={e => commitTimeChange(e.target.value || userSetTime)}
+                                            onKeyDown={e => {
+                                                if (e.key === 'Enter') commitTimeChange((e.target as HTMLInputElement).value || userSetTime);
+                                                if (e.key === 'Escape') {
+                                                    setUserSetTime(null);
+                                                    setIsSettingTime(false);
+                                                }
+                                            }}
                                         />
                                     </div>
                                 ) : (
@@ -304,12 +325,12 @@ export default function ActivityCard({
                                         className="flex items-center gap-1 h-7 px-3 rounded-full border border-zinc-200 bg-white text-[11px] font-semibold text-zinc-600 hover:border-zinc-950 hover:text-zinc-950 transition-colors"
                                     >
                                         <Clock className="w-3 h-3" />
-                                        {userSetTime || '+ Waktu'}
+                                        {displayTime || '+ Waktu'}
                                     </button>
                                 )}
 
                                 <button
-                                    onClick={(e) => { e.stopPropagation(); onAddBelow?.(activity.time); }}
+                                    onClick={(e) => { e.stopPropagation(); onAddBelow?.(displayTime); }}
                                     className="flex items-center gap-1 h-7 px-3 rounded-full border border-zinc-200 bg-white text-[11px] font-semibold text-zinc-600 hover:border-zinc-950 hover:text-zinc-950 transition-colors"
                                 >
                                     <PlusCircle className="w-3 h-3" /> Tambah
@@ -324,7 +345,7 @@ export default function ActivityCard({
                                     Ganti Aktivitas
                                     {!isPro && (
                                         <span className="ml-1 text-[9px] bg-white/20 px-1.5 py-px rounded-full font-bold">
-                                            {aiEditsUsed}/3
+                                            {aiEditsUsed}/2
                                         </span>
                                     )}
                                 </button>

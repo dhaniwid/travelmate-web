@@ -16,6 +16,7 @@ interface ItineraryViewProps {
     onReplace: (day: number, index: number) => void;
     onDelete: (day: number, index: number) => void;
     onAddBelow: (day: number, index: number, time: string) => void;
+    onTimeChange?: (day: number, index: number, time: string) => void;
     selectedActivityId: string | null;
     onActivitySelect: (id: string | null) => void;
     isEnriching?: boolean;
@@ -31,6 +32,7 @@ export default function ItineraryView({
     onReplace,
     onDelete,
     onAddBelow,
+    onTimeChange,
     selectedActivityId,
     onActivitySelect,
     isEnriching = false,
@@ -74,6 +76,7 @@ export default function ItineraryView({
                     onReplace={onReplace}
                     onDelete={onDelete}
                     onAddBelow={onAddBelow}
+                    onTimeChange={onTimeChange}
                     destinationName={trip.destination}
                     activeDay={activeDay}
                     selectedActivityId={selectedActivityId}

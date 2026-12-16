@@ -9,6 +9,7 @@ const isPublicRoute = createRouteMatcher([
     '/trips(.*)',
     '/explore(.*)',       // Destination discovery — zero auth wall
     '/share(.*)',         // Public read-only trip share page (no auth required)
+    '/api/stream-generate(.*)', // Public Guest Mode SSE itinerary generator (rate-limited in Go)
     '/api/webhooks(.*)',
     '/api/v1/(.*)',       // Allow all public access to API to ensure server-actions aren't blocked by Clerk context proxying
     '/api/diagnostics(.*)', // Allow public API connection diagnostics

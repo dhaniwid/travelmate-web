@@ -7,6 +7,7 @@ import { ClerkProvider } from '@clerk/nextjs';
 import { ThemeProvider } from "@/components/theme-provider";
 import { PostHogProvider } from "@/components/providers/PostHogProvider";
 import PostHogPageView from "@/components/providers/PostHogPageView";
+import GuestDraftAutoSync from "@/components/providers/GuestDraftAutoSync";
 
 const plusJakarta = Plus_Jakarta_Sans({
     subsets: ["latin"],
@@ -69,6 +70,7 @@ export default function RootLayout({
                                 disableTransitionOnChange
                             >
                                 <PostHogPageView />
+                                <GuestDraftAutoSync />
                                 <div className="pb-20 md:pb-0 min-h-screen">
                                     {children}
                                 </div>

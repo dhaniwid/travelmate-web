@@ -1,65 +1,128 @@
 import { api } from '@/lib/api';
+import {
+    getOrCreateGuestSessionId,
+    markGuestQuotaExhausted,
+    recordGuestGenerationSuccess,
+} from '@/lib/guest-draft';
 // Pastikan import DiscoveryResponse ditambahkan
-import { Trip, TripRequest, TripResponse, DiscoveryResponse } from '@/types';
+import { Trip, TripPlan, TripRequest, TripResponse, DiscoveryResponse } from '@/types';
 
 export interface SaveTripPayload {
-    user_id: string;
+    id?: string;
+    client_draft_id?: string;
+    user_id?: string;
     destination: string;
     origin: string;
     start_date: string;
     trip_days: number;
     style: string;
+    budget?: number;
     budget_range: string;
     plan_data: any;
+}
+
+export interface StreamingCallbacks {
+    onGuestSkeletonComplete?: (data: TripResponse) => void;
+    onGuestLogisticsComplete?: (patch: Partial<TripPlan>, tripId?: string) => void;
 }
 
 export const tripService = {
     // 1a. Generate Trip — Streaming SSE (preferred, fast first byte)
     // Calls /api/stream-generate (Next.js proxy → Go SSE endpoint).
-    // Invokes onTripCreated with trip_id as soon as the DB stub is ready (~1–2s).
-    // Invokes onSkeletonComplete when the full plan is saved to DB.
+    // Authenticated users: invokes onTripCreated (~1-2s) & onSkeletonComplete.
+    // Guest users (token == null): sends X-Guest-Session-ID, receives full stateless
+    // trip+plan JSON in skeleton_complete and logistics_complete without DB writes.
     createTripStreaming: async (
         data: TripRequest,
         token: string | null,
         onTripCreated: (tripId: string) => void,
         onSkeletonComplete: (tripId: string) => void,
         onError: (message: string) => void,
+        callbacks?: StreamingCallbacks,
     ): Promise<void> => {
+        const guestSessionId = !token ? getOrCreateGuestSessionId() : '';
         const response = await fetch('/api/stream-generate', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                ...(guestSessionId ? { 'X-Guest-Session-ID': guestSessionId } : {}),
             },
             body: JSON.stringify(data),
         });
 
+        const headerGuestLimit = parseInt(response.headers.get('x-guest-limit') || '', 10);
+        const headerGuestUsed = parseInt(response.headers.get('x-guest-used') || '', 10);
+        const parsedLimit = Number.isFinite(headerGuestLimit) && headerGuestLimit > 0 ? headerGuestLimit : null;
+        const parsedUsed = Number.isFinite(headerGuestUsed) && headerGuestUsed >= 0 ? headerGuestUsed : null;
+
         if (!response.ok) {
             const err = await response.json().catch(() => ({ message: 'Generation failed' }));
+            if (response.status === 429 || err.code === 'guest_quota_exceeded') {
+                markGuestQuotaExhausted(parsedLimit ?? err.limit ?? 2);
+            }
             const error: any = new Error(err.message || 'Generation failed');
             error.code = err.code;
             error.status = response.status;
+            error.limit = err.limit ?? parsedLimit;
+            error.remaining = err.remaining ?? 0;
             throw error;
         }
 
         const reader = response.body!.getReader();
         const decoder = new TextDecoder();
+        let buffer = '';
+
+        const processLine = (line: string) => {
+            if (!line.startsWith('data: ')) return;
+            try {
+                const payload = JSON.parse(line.slice(6));
+                if (payload.event === 'trip_created' && payload.trip_id) {
+                    onTripCreated(payload.trip_id);
+                }
+                if (payload.event === 'skeleton_complete') {
+                    if (payload.is_guest && payload.trip && payload.plan) {
+                        recordGuestGenerationSuccess(parsedUsed, parsedLimit);
+                        callbacks?.onGuestSkeletonComplete?.({
+                            trip: payload.trip,
+                            plan: payload.plan,
+                            is_saved: false,
+                        });
+                    }
+                    onSkeletonComplete(payload.trip_id);
+                }
+                if (payload.event === 'logistics_complete' && payload.is_guest) {
+                    callbacks?.onGuestLogisticsComplete?.(
+                        {
+                            arrival_guide: payload.arrival_guide,
+                            budget_breakdown: payload.budget_breakdown,
+                            packing_list: payload.packing_list,
+                            strategic_accommodation: payload.strategic_accommodation,
+                        },
+                        payload.trip_id
+                    );
+                }
+                if (payload.event === 'error') {
+                    onError(payload.message ?? 'Unknown error');
+                }
+            } catch {
+                /* ignore malformed chunks */
+            }
+        };
 
         while (true) {
             const { done, value } = await reader.read();
             if (done) break;
 
-            const text = decoder.decode(value, { stream: true });
-            // SSE format: "data: {...}\n\n" — split and parse each line
-            const lines = text.split('\n').filter(l => l.startsWith('data: '));
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
             for (const line of lines) {
-                try {
-                    const payload = JSON.parse(line.slice(6));
-                    if (payload.event === 'trip_created') onTripCreated(payload.trip_id);
-                    if (payload.event === 'skeleton_complete') onSkeletonComplete(payload.trip_id);
-                    if (payload.event === 'error') onError(payload.message ?? 'Unknown error');
-                } catch { /* ignore malformed chunks */ }
+                processLine(line.trim());
             }
+        }
+        if (buffer.trim()) {
+            processLine(buffer.trim());
         }
     },
 

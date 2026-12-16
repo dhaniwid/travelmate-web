@@ -50,11 +50,11 @@ export default function ExplorePage() {
     }, [allDestinations, activeFilter]);
 
     const handleCustomPlan = () => {
-        if (isSignedIn) {
-            router.push('/dashboard?open=planner');
-        } else {
-            router.push('/sign-in?redirect_url=%2Fdashboard%3Fopen%3Dplanner');
-        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        setTimeout(() => {
+            const input = document.querySelector<HTMLInputElement>('input[type="text"]');
+            input?.focus();
+        }, 300);
     };
 
     return (
@@ -175,7 +175,7 @@ export default function ExplorePage() {
                         onClick={handleCustomPlan}
                         className="w-full sm:w-auto shrink-0 px-4 py-2.5 bg-white hover:bg-zinc-100 text-zinc-950 text-xs font-bold rounded-xl transition-colors"
                     >
-                        Buat Trip Kustom →
+                        Ketik Kota Tujuan →
                     </button>
                 </div>
             </main>

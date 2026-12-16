@@ -1,7 +1,7 @@
 'use client';
 
 import { useAuth, useUser } from "@clerk/nextjs";
-import { useEffect, useState, Suspense } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from "next/navigation";
@@ -10,12 +10,19 @@ import { Loader2, MapPin, Sparkles, Compass, Waves, TreePine, Utensils, Landmark
 import { toast } from "sonner";
 import TripPlannerModal from '@/components/business/create-trip/TripPlannerModal';
 import SearchBar from '@/components/business/discovery/SearchBar';
+import { getAllDestinationSlugs } from '@/data/destinations';
 import { cn, formatDate } from '@/lib/utils';
 import { useSubscription } from "@/hooks/useSubscription";
 import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import UpgradeModal from "@/components/ui/UpgradeModal";
 import TripContextBanner from "@/components/dashboard/TripContextBanner";
 import MiruRadarCard from "@/components/dashboard/MiruRadarCard";
+import { tripService } from "@/services/trip";
+import {
+    buildPostHandoverUrl,
+    getAllGuestDraftTrips,
+} from "@/lib/guest-draft";
+import { handoverAllGuestDraftsToAccount } from "@/lib/guest-handover";
 
 const THEMES = [
     { theme: 'Pantai & Laut', label: 'Pantai & Laut', icon: Waves, iconColor: 'text-teal-600', iconBg: 'bg-teal-50', socialVal: 60 },
@@ -39,6 +46,7 @@ function DashboardContent() {
     const [plannerDestination, setPlannerDestination] = useState('');
     const [plannerSocialVal, setPlannerSocialVal] = useState(50);
     const [plannerTheme, setPlannerTheme] = useState('');
+    const guestHandoverRef = useRef(false);
     const searchParams = useSearchParams();
 
     // Subscription Hook
@@ -89,29 +97,48 @@ function DashboardContent() {
         }
     }, [searchParams, isLoaded, isSignedIn]);
 
-    // Handle post-signup redirect for pending trips & claiming
+    // Handle post-signup/OAuth redirect handover for guest drafts & pending trips
     useEffect(() => {
         if (!isLoaded || !isSignedIn || !user) return;
 
         const handlePendingActions = async () => {
-            const claimTripId = localStorage.getItem('pending_claim_trip_id');
-            const pendingTripId = localStorage.getItem('pending_trip_id');
-
-            // 1. Claim Trip if needed
-            if (claimTripId) {
+            // 1. Auto-handover ALL Guest Mode drafts (attempt #1 & #2) from localStorage
+            const guestDrafts = getAllGuestDraftTrips();
+            if (guestDrafts.length > 0 && !guestHandoverRef.current) {
+                guestHandoverRef.current = true;
                 try {
-                    const { claimTripAction } = await import('@/actions/trip-claim');
-                    const res = await claimTripAction(claimTripId, user.id);
-                    if (res.success) {
-                        localStorage.removeItem('pending_claim_trip_id');
-                        toast.success("Trip berhasil diklaim ke akunmu! ✨");
+                    const token = await getToken();
+                    if (token) {
+                        const result = await handoverAllGuestDraftsToAccount(token, user.id);
+                        if (result.savedCount > 0) {
+                            toast.success(
+                                result.savedCount > 1
+                                    ? `${result.savedCount} rencana perjalanan tamumu otomatis tersimpan ke akun! ✨`
+                                    : "Rencana perjalananmu berhasil disimpan ke akun! ✨"
+                            );
+                            if (result.pendingAction && result.primaryTripId) {
+                                router.replace(buildPostHandoverUrl(result.primaryTripId, result.pendingAction));
+                                return;
+                            }
+                            // Refresh dashboard list so both saved trips appear immediately
+                            const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/trips`, {
+                                headers: { 'Authorization': `Bearer ${token}` }
+                            });
+                            if (res.ok) {
+                                const json = await res.json();
+                                setTrips(json.data || []);
+                            }
+                            return;
+                        }
                     }
                 } catch (err) {
-                    console.error("Failed to claim trip:", err);
+                    console.error("Failed to handover guest drafts on dashboard:", err);
+                    guestHandoverRef.current = false;
                 }
             }
 
-            // 2. Redirect back if needed
+            // 2. Fallback redirect if pending_trip_id was set
+            const pendingTripId = localStorage.getItem('pending_trip_id');
             if (pendingTripId) {
                 localStorage.removeItem('pending_trip_id');
                 toast.success("Selamat datang kembali! Membuka trip kamu...");
@@ -120,7 +147,7 @@ function DashboardContent() {
         };
 
         handlePendingActions();
-    }, [isLoaded, isSignedIn, user, router]);
+    }, [isLoaded, isSignedIn, user, getToken, router]);
 
     // Filter and sort trips
     const today = new Date();
@@ -144,23 +171,34 @@ function DashboardContent() {
 
             if (res.ok) {
                 setTrips(prev => prev.filter(t => t.id !== id));
-                toast.success("Trip deleted successfully");
+                toast.success("Trip berhasil dihapus");
             } else {
-                toast.error("Failed to delete trip");
+                toast.error("Gagal menghapus trip");
             }
         } catch (error) {
-            toast.error("Error deleting trip");
+            toast.error("Terjadi kesalahan saat menghapus trip");
         }
+    };
+
+    // Handle Surprise Me — direct to Explore-First flow (consistent with HomePage & ADR-001)
+    const handleSurpriseMe = () => {
+        const slugs = getAllDestinationSlugs();
+        const random = slugs[Math.floor(Math.random() * slugs.length)];
+        router.push(`/explore/${random}`);
     };
 
     // Handle Create Trip Click
     const handleCreateTrip = (options?: { destination?: string; isSurprise?: boolean; socialVal?: number; theme?: string }) => {
-        if (isSubLoading) return;
-        setPlannerDestination(options?.destination ?? '');
-        setIsSurpriseMode(options?.isSurprise ?? false);
-        setPlannerSocialVal(options?.socialVal ?? 50);
-        setPlannerTheme(options?.theme ?? '');
-        setIsPlannerOpen(true);
+        if (options?.isSurprise) {
+            handleSurpriseMe();
+            return;
+        }
+        if (options?.destination) {
+            const slug = options.destination.trim().toLowerCase().replace(/\s+/g, '-');
+            router.push(`/explore/${slug}`);
+            return;
+        }
+        router.push('/explore');
     };
 
     if (!isLoaded || isLoading) {

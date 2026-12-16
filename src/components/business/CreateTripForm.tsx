@@ -18,6 +18,15 @@ import DiscoveryTeaser from './create-trip/DiscoveryTeaser';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useRouter } from 'next/navigation';
 import UpgradeModal from '@/components/ui/UpgradeModal';
+import GuestQuotaModal from '@/components/ui/GuestQuotaModal';
+import {
+    GUEST_GENERATE_LIMIT,
+    getGuestUsage,
+    isGuestQuotaReached,
+    markGuestQuotaExhausted,
+    patchGuestDraftLogistics,
+    saveGuestDraftTrip,
+} from '@/lib/guest-draft';
 
 interface CreateTripFormProps {
     onSuccess: (data: any) => void;
@@ -52,7 +61,15 @@ export default function CreateTripForm({
     const [isDone, setIsDone] = useState(false);
     const [showDurationUpgrade, setShowDurationUpgrade] = useState(false);
     const [showUpgrade, setShowUpgrade] = useState(false);
+    const [showGuestQuotaModal, setShowGuestQuotaModal] = useState(false);
+    const [guestRemaining, setGuestRemaining] = useState<number>(GUEST_GENERATE_LIMIT);
     const [pax, setPax] = useState(2);
+
+    useEffect(() => {
+        if (!user) {
+            setGuestRemaining(getGuestUsage().remaining);
+        }
+    }, [user, showGuestQuotaModal]);
 
     // socialVal retained for backwards-compat with callers but not shown in UI
     const socialVal = [initialSocialVal];
@@ -131,16 +148,10 @@ export default function CreateTripForm({
         if (isSubmitting) return;
         setIsSubmitting(true);
 
-        if (!user) {
-            const guestUsage = localStorage.getItem('miru_guest_usage');
-            if (guestUsage && parseInt(guestUsage) >= 1) {
-                toast.error('Buat akun gratis untuk melanjutkan!', {
-                    description: 'Guest trip sudah digunakan. Sign up untuk generate trip tanpa batas.',
-                    action: { label: 'Sign Up', onClick: () => router.push('/sign-up') },
-                });
-                setIsSubmitting(false);
-                return;
-            }
+        if (!user && isGuestQuotaReached()) {
+            setShowGuestQuotaModal(true);
+            setIsSubmitting(false);
+            return;
         }
 
         if (!isAutoDest && !formData.destination) {
@@ -177,7 +188,8 @@ export default function CreateTripForm({
         });
 
         try {
-            const token = await getToken();
+            const token = user ? await getToken() : null;
+            let navigated = false;
 
             await tripService.createTripStreaming(
                 payload,
@@ -195,14 +207,12 @@ export default function CreateTripForm({
                     toast.success('Trip dibuat! Menuju halaman perjalanan... ✨', {
                         description: 'Itinerary sedang dimuat.',
                     });
-                    if (!user) {
-                        localStorage.setItem('pending_trip_id', tripId);
-                        localStorage.setItem('pending_claim_trip_id', tripId);
-                        localStorage.setItem('miru_guest_usage', '1');
+                    if (!navigated) {
+                        navigated = true;
+                        router.push(`/trips/${tripId}`);
                     }
-                    router.push(`/trips/${tripId}`);
                 },
-                (tripId) => {
+                () => {
                     // skeleton_complete
                     updateStep('log', 'complete');
                     updateStep('final', 'complete');
@@ -210,10 +220,43 @@ export default function CreateTripForm({
                 (message) => {
                     throw new Error(message);
                 },
+                !user
+                    ? {
+                          onGuestSkeletonComplete: (guestTripResponse) => {
+                              saveGuestDraftTrip(guestTripResponse);
+                              setGuestRemaining(getGuestUsage().remaining);
+                              updateStep('meta', 'complete');
+                              updateStep('iti', 'complete');
+                              updateStep('log', 'complete');
+                              updateStep('final', 'complete');
+                              setIsDone(true);
+                              if (!navigated) {
+                                  navigated = true;
+                                  toast.success('Pratinjau perjalanan siap! ✨');
+                                  router.push('/trips/preview');
+                              }
+                          },
+                          onGuestLogisticsComplete: (logisticsPatch, tripId) => {
+                              patchGuestDraftLogistics(logisticsPatch, tripId);
+                          },
+                      }
+                    : undefined,
             );
 
         } catch (error: any) {
-            if (error.response?.status === 403 && error.response?.data?.code === 'free_tier_limit') {
+            if (error?.code === 'guest_quota_exceeded' || error?.status === 429) {
+                markGuestQuotaExhausted(error?.limit ?? GUEST_GENERATE_LIMIT);
+                setGuestRemaining(0);
+                setIsStreaming(false);
+                setIsSubmitting(false);
+                setShowGuestQuotaModal(true);
+                return;
+            }
+            if (
+                error?.code === 'free_tier_limit' ||
+                error?.status === 403 ||
+                (error.response?.status === 403 && error.response?.data?.code === 'free_tier_limit')
+            ) {
                 trackEventAction('paywall_shown', { trigger: 'duration_gate' });
                 setShowDurationUpgrade(true);
                 setIsStreaming(false);
@@ -276,7 +319,9 @@ export default function CreateTripForm({
                     <div className="flex items-start gap-3 px-4 py-3 bg-teal-50 border border-teal-200/80 rounded-xl">
                         <Sparkles className="w-4 h-4 text-teal-600 mt-0.5 flex-shrink-0" />
                         <p className="text-[12px] font-medium text-teal-900 leading-relaxed">
-                            Coba Miru gratis — sign in setelah selesai untuk menyimpan trip.
+                            {guestRemaining > 0
+                                ? `Coba Miru gratis (${guestRemaining} dari ${GUEST_GENERATE_LIMIT} percobaan tamu tersisa) — masuk setelah selesai untuk menyimpan semua draf.`
+                                : `Batas ${GUEST_GENERATE_LIMIT}x percobaan tamu tercapai. Masuk gratis untuk lanjut generate & simpan itinerary-mu.`}
                         </p>
                     </div>
                 )}
@@ -339,8 +384,8 @@ export default function CreateTripForm({
                     <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-zinc-950 text-white">
                         <Sparkles className="w-4 h-4 text-teal-400 mt-0.5 flex-shrink-0" />
                         <div className="flex-1 min-w-0">
-                            <p className="text-[13px] font-bold text-white">Trip lebih dari 3 hari tersedia di PRO</p>
-                            <p className="text-[11px] text-zinc-400 mt-0.5">Unlock 4–7 hari dan semua fitur premium.</p>
+                            <p className="text-[13px] font-bold text-white">Trip lebih dari 5 hari tersedia di PRO</p>
+                            <p className="text-[11px] text-zinc-400 mt-0.5">Unlock 6–14 hari dan semua fitur premium.</p>
                         </div>
                         <button
                             type="button"
@@ -426,6 +471,7 @@ export default function CreateTripForm({
             </form>
         </div>
         <UpgradeModal isOpen={showUpgrade} onClose={() => setShowUpgrade(false)} />
+        <GuestQuotaModal isOpen={showGuestQuotaModal} onClose={() => setShowGuestQuotaModal(false)} />
         </>
     );
 }

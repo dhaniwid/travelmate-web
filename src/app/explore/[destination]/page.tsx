@@ -19,14 +19,23 @@ import {
     Scale,
     Gem,
 } from 'lucide-react';
-import { getDestination, DestinationData } from '@/data/destinations';
+import { getDestination } from '@/data/destinations';
 import { useSubscription } from '@/hooks/useSubscription';
 import { useAuth, useUser } from '@clerk/nextjs';
 import LandmarkImage from '@/components/business/landmark/LandmarkImage';
 import { tripService } from '@/services/trip';
+import {
+    GUEST_GENERATE_LIMIT,
+    getGuestUsage,
+    isGuestQuotaReached,
+    markGuestQuotaExhausted,
+    patchGuestDraftLogistics,
+    saveGuestDraftTrip,
+} from '@/lib/guest-draft';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import UpgradeModal from '@/components/ui/UpgradeModal';
+import GuestQuotaModal from '@/components/ui/GuestQuotaModal';
 
 // ─── Province map ─────────────────────────────────────────────────────────────
 
@@ -35,13 +44,20 @@ const PROVINCE: Record<string, string> = {
     denpasar: 'Bali',
     yogyakarta: 'DI Yogyakarta',
     semarang: 'Jawa Tengah',
+    solo: 'Jawa Tengah',
+    surakarta: 'Jawa Tengah',
     jakarta: 'DKI Jakarta',
     bandung: 'Jawa Barat',
+    bogor: 'Jawa Barat',
     lombok: 'Nusa Tenggara Barat',
     'labuan-bajo': 'Nusa Tenggara Timur',
     medan: 'Sumatera Utara',
     makassar: 'Sulawesi Selatan',
     surabaya: 'Jawa Timur',
+    banyuwangi: 'Jawa Timur',
+    malang: 'Jawa Timur',
+    'raja-ampat': 'Papua Barat Daya',
+    belitung: 'Kepulauan Bangka Belitung',
 };
 
 // ─── Pickable Place Item Type ─────────────────────────────────────────────────
@@ -76,147 +92,6 @@ const BUDGET_OPTIONS = [
     { value: 3, label: 'Premium', icon: Gem },
 ];
 
-// Curated seed for Denpasar & fallback generator so any city immediately has rich options
-const DENPASAR_CURATED: PickablePlace[] = [
-    {
-        id: 'denpasar-sanur',
-        name: 'Pantai Sanur & Jalur Sepeda Pesisir',
-        category: 'eksotik',
-        badge: '🏝️ Tempat Eksotik',
-        hook: 'Pantai matahari terbit paling ikonik di Denpasar dengan boardwalk panjang yang tenang.',
-        suggestedSlot: 'Pagi (08:00)',
-    },
-    {
-        id: 'denpasar-bajra',
-        name: 'Monumen Bajra Sandhi Renon',
-        category: 'budaya',
-        badge: '🏛️ Budaya & Sejarah',
-        hook: 'Arsitektur megah perjuangan rakyat Bali di tengah lapangan hijau luas.',
-        suggestedSlot: 'Sore (16:00)',
-    },
-    {
-        id: 'denpasar-betutu',
-        name: 'Ayam Betutu Khas Gilimanuk (Renon)',
-        category: 'kuliner',
-        badge: '🍜 Kuliner Khas',
-        hook: 'Rempah base genep Bali yang meresap sempurna, wajib dicoba untuk makan siang.',
-        suggestedSlot: 'Siang (12:30)',
-    },
-    {
-        id: 'denpasar-badung',
-        name: 'Pasar Badung & Tepian Tukad Badung',
-        category: 'budaya',
-        badge: '🏛️ Budaya & Kota',
-        hook: 'Pasar tradisional terbesar di Bali dengan tepian sungai yang tertata artistik.',
-        suggestedSlot: 'Pagi (08:00)',
-    },
-    {
-        id: 'denpasar-tahura',
-        name: 'Hutan Mangrove Tahura Ngurah Rai',
-        category: 'eksotik',
-        badge: '🏝️ Tempat Eksotik',
-        hook: 'Jembatan kayu eksotis membelah hutan bakau hijau yang sejuk dan fotogenik.',
-        suggestedSlot: 'Sore (16:00)',
-    },
-    {
-        id: 'denpasar-wardani',
-        name: 'Nasi Campur Bali Warung Wardani',
-        category: 'kuliner',
-        badge: '🍜 Kuliner Khas',
-        hook: 'Kuliner legendaris Denpasar dengan sate lilit dan sambal matah autentik.',
-        suggestedSlot: 'Siang (12:30)',
-    },
-];
-
-function buildInitialPlaces(slug: string, displayName: string, staticDest: DestinationData | null): PickablePlace[] {
-    if (slug.toLowerCase() === 'denpasar') {
-        return DENPASAR_CURATED;
-    }
-
-    if (staticDest) {
-        const items: PickablePlace[] = [];
-        // Primary landmark
-        items.push({
-            id: `${slug}-landmark`,
-            name: staticDest.landmark,
-            category: 'eksotik',
-            badge: '🏝️ Tempat Eksotik',
-            hook: `Ikon utama ${staticDest.name} yang wajib masuk daftar kunjungan pertamamu.`,
-            suggestedSlot: 'Pagi (08:00)',
-        });
-
-        // Vibe cards
-        staticDest.vibeCards.forEach((vc, idx) => {
-            const text = `${vc.title} ${vc.subtitle}`.toLowerCase();
-            const isFood = text.includes('kuliner') || text.includes('lumpia') || text.includes('makan') || text.includes('kopi') || text.includes('soto') || text.includes('rawon') || text.includes('coto');
-            const isNature = text.includes('pantai') || text.includes('alam') || text.includes('gunung') || text.includes('pulau') || text.includes('laut') || text.includes('danau');
-            const category: PlaceCategory = isFood ? 'kuliner' : isNature ? 'eksotik' : 'budaya';
-            const badge = isFood ? '🍜 Kuliner Khas' : isNature ? '🏝️ Tempat Eksotik' : '🏛️ Budaya & Kota';
-            items.push({
-                id: `${slug}-vibe-${idx}`,
-                name: vc.title,
-                category,
-                badge,
-                hook: vc.subtitle,
-                suggestedSlot: isFood ? 'Siang (12:30)' : idx % 2 === 0 ? 'Pagi (08:00)' : 'Sore (16:00)',
-            });
-        });
-
-        // Local tips as actionable spots
-        staticDest.tipsLokal.forEach((tip, idx) => {
-            const tagTitle = tip.tags?.[0] || `Spot Favorit ${staticDest.name} #${idx + 1}`;
-            const isFood = tip.tags?.some(t => t.toLowerCase().includes('kuliner') || t.toLowerCase().includes('rawon') || t.toLowerCase().includes('makan')) || tip.text.toLowerCase().includes('warung') || tip.text.toLowerCase().includes('kuliner');
-            const category: PlaceCategory = isFood ? 'kuliner' : 'budaya';
-            items.push({
-                id: `${slug}-tip-${idx}`,
-                name: tagTitle,
-                category,
-                badge: isFood ? '🍜 Kuliner Khas' : '🏛️ Budaya & Hidden Gem',
-                hook: tip.text,
-                suggestedSlot: isFood ? 'Malam (19:30)' : 'Pagi (08:00)',
-            });
-        });
-
-        return items;
-    }
-
-    // Generic initial seed for any other city while AI Discovery loads
-    return [
-        {
-            id: `${slug}-1`,
-            name: `Landmark & Ikon Utama ${displayName}`,
-            category: 'eksotik',
-            badge: '🏝️ Tempat Eksotik',
-            hook: `Spot panorama dan landmark paling populer di jantung ${displayName}.`,
-            suggestedSlot: 'Pagi (08:00)',
-        },
-        {
-            id: `${slug}-2`,
-            name: `Pusat Kuliner & Street Food ${displayName}`,
-            category: 'kuliner',
-            badge: '🍜 Kuliner Khas',
-            hook: `Cicipi hidangan autentik favorit warga lokal di ${displayName}.`,
-            suggestedSlot: 'Siang (12:30)',
-        },
-        {
-            id: `${slug}-3`,
-            name: `Kawasan Budaya & Kota Tua ${displayName}`,
-            category: 'budaya',
-            badge: '🏛️ Budaya & Sejarah',
-            hook: `Menelusuri sejarah, arsitektur khas, dan suasana lokal ${displayName}.`,
-            suggestedSlot: 'Sore (16:00)',
-        },
-        {
-            id: `${slug}-4`,
-            name: `Spot Sunset & Alam ${displayName}`,
-            category: 'eksotik',
-            badge: '🏝️ Tempat Eksotik',
-            hook: `Tempat terbaik menikmati pemandangan sore dan udara segar di ${displayName}.`,
-            suggestedSlot: 'Sore (16:00)',
-        },
-    ];
-}
-
 // ─── Main Page Component (ADR-001: Explore-First & Dual-Mode Flow) ────────────
 
 export default function DestinationPage({
@@ -238,8 +113,12 @@ export default function DestinationPage({
     // ── View Mode: 'explore' (Screen 2) vs 'canvas' (Screen 3) ────────────────
     const [viewMode, setViewMode] = useState<'explore' | 'canvas'>('explore');
     const [activeCategory, setActiveCategory] = useState<'all' | PlaceCategory>('all');
-    const [places, setPlaces] = useState<PickablePlace[]>(() => buildInitialPlaces(slug, displayName, staticDest));
-    const [isEnrichingPlaces, setIsEnrichingPlaces] = useState(false);
+    const [places, setPlaces] = useState<PickablePlace[]>([]);
+    const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(true);
+    const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+    const [discoveryRetryCount, setDiscoveryRetryCount] = useState(0);
+    const [heroImageUrl, setHeroImageUrl] = useState<string | null>(null);
+    const [heroTagline, setHeroTagline] = useState<string | null>(null);
 
     // ── Picklist & Flexible Schedule State ────────────────────────────────────
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -250,10 +129,18 @@ export default function DestinationPage({
 
     // ── Option B (AI Modal) & Generation State ────────────────────────────────
     const [isAiModalOpen, setIsAiModalOpen] = useState(false);
-    const [aiDuration, setAiDuration] = useState<'Fleksibel' | '1' | '2' | '3'>('Fleksibel');
+    const [aiDuration, setAiDuration] = useState<'Fleksibel' | '1' | '2' | '3' | '4' | '5' | '7'>('Fleksibel');
     const [budgetTier, setBudgetTier] = useState<number>(2);
     const [isGenerating, setIsGenerating] = useState(false);
     const [showUpgrade, setShowUpgrade] = useState(false);
+    const [showGuestQuotaModal, setShowGuestQuotaModal] = useState(false);
+    const [guestRemaining, setGuestRemaining] = useState<number>(GUEST_GENERATE_LIMIT);
+
+    useEffect(() => {
+        if (!isSignedIn) {
+            setGuestRemaining(getGuestUsage().remaining);
+        }
+    }, [isSignedIn, isAiModalOpen, showGuestQuotaModal]);
 
     // ── Restore Draft Picklist & Schedule from sessionStorage (after Sign-In) ─
     const draftStorageKey = `miru_explore_draft_${slug.toLowerCase()}`;
@@ -303,28 +190,42 @@ export default function DestinationPage({
         }
     }, [draftStorageKey, selectedIds, scheduleMap, totalDays, activeDay, viewMode, places]);
 
-    // ── Fetch Dynamic AI Discovery from Go Backend (/api/v1/discovery?city=...) ──
+    // ── Fetch Dynamic Discovery from Go Backend (/api/v1/discovery?city=...) ──
+    // DB cache hit renders instantaneously; cache miss displays Indonesian Shimmer UI until AI & hero image finish.
     useEffect(() => {
         let cancelled = false;
         async function fetchDynamicDiscovery() {
-            setIsEnrichingPlaces(true);
+            setIsLoadingDiscovery(true);
+            setDiscoveryError(null);
             try {
                 const discovery = await tripService.getCityDiscovery(displayName);
                 if (cancelled || !discovery) return;
 
+                if (discovery.image_url) {
+                    setHeroImageUrl(discovery.image_url);
+                }
+                if (discovery.tagline) {
+                    setHeroTagline(discovery.tagline);
+                }
+
                 const minedPlaces: PickablePlace[] = [];
 
-                // 1. Highlights -> Tempat Eksotik / Budaya
+                // 1. Highlights -> selaras dengan filter UI ("Tempat Eksotik" / "Budaya & Hidden Gem")
                 (discovery.highlights || []).forEach((h: any, idx: number) => {
                     const title = h.name || h.title;
                     if (!title) return;
                     const t = (h.type || '').toLowerCase();
-                    const isCulture = t.includes('culture') || t.includes('history') || t.includes('urban');
+                    const isCulture =
+                        t.includes('budaya') ||
+                        t.includes('hidden') ||
+                        t.includes('culture') ||
+                        t.includes('history') ||
+                        t.includes('urban');
                     minedPlaces.push({
                         id: `ai-hl-${idx}`,
                         name: title,
                         category: isCulture ? 'budaya' : 'eksotik',
-                        badge: isCulture ? '🏛️ Budaya & Kota' : '🏝️ Tempat Eksotik',
+                        badge: isCulture ? '🏛️ Budaya & Hidden Gem' : '🏝️ Tempat Eksotik',
                         hook: h.hook || `Spot unggulan di ${displayName}.`,
                         suggestedSlot: idx % 2 === 0 ? 'Pagi (08:00)' : 'Sore (16:00)',
                     });
@@ -343,34 +244,30 @@ export default function DestinationPage({
                     });
                 });
 
-                // 3. Hidden Gem
+                // 3. Hidden Gem -> Budaya & Hidden Gem
                 if (discovery.hidden_gem?.name) {
                     minedPlaces.push({
                         id: 'ai-gem-0',
                         name: discovery.hidden_gem.name,
                         category: 'budaya',
-                        badge: '💎 Hidden Gem Lokal',
+                        badge: '💎 Budaya & Hidden Gem',
                         hook: discovery.hidden_gem.description || `Spot tersembunyi favorit warga lokal di ${displayName}.`,
                         suggestedSlot: 'Sore (16:00)',
                     });
                 }
 
-                if (minedPlaces.length > 0) {
-                    setPlaces((prev) => {
-                        // If non-static city (except denpasar curated), replace generic placeholders with real AI mined places
-                        if (!staticDest && slug.toLowerCase() !== 'denpasar') {
-                            return minedPlaces;
-                        }
-                        // Otherwise merge non-duplicate names
-                        const existingNames = new Set(prev.map((p) => p.name.toLowerCase()));
-                        const uniqueNew = minedPlaces.filter((m) => !existingNames.has(m.name.toLowerCase()));
-                        return [...prev, ...uniqueNew];
-                    });
+                setPlaces((prev) => {
+                    const userCustom = prev.filter((p) => p.id.startsWith('custom-'));
+                    return [...userCustom, ...minedPlaces];
+                });
+            } catch (err: any) {
+                if (!cancelled) {
+                    setDiscoveryError(
+                        err?.message || `Gagal memuat kurasi tempat untuk ${displayName}. Silakan coba lagi.`
+                    );
                 }
-            } catch {
-                // Keep initial curated / fallback places silently
             } finally {
-                if (!cancelled) setIsEnrichingPlaces(false);
+                if (!cancelled) setIsLoadingDiscovery(false);
             }
         }
 
@@ -378,7 +275,7 @@ export default function DestinationPage({
         return () => {
             cancelled = true;
         };
-    }, [displayName, slug, staticDest]);
+    }, [displayName, discoveryRetryCount]);
 
     // ── Filtered Places ───────────────────────────────────────────────────────
     const filteredPlaces = useMemo(() => {
@@ -447,8 +344,12 @@ export default function DestinationPage({
     };
 
     const handleAddDay = () => {
-        if (!isPro && totalDays >= 3) {
+        if (!isPro && totalDays >= 5) {
             setShowUpgrade(true);
+            return;
+        }
+        if (totalDays >= 14) {
+            toast.info('Maksimal durasi perjalanan adalah 14 hari');
             return;
         }
         const nextDay = totalDays + 1;
@@ -481,9 +382,10 @@ export default function DestinationPage({
             return;
         }
 
-        if (!isSignedIn) {
-            const redirectUrl = encodeURIComponent(`/explore/${slug}`);
-            router.push(`/sign-in?redirect_url=${redirectUrl}`);
+        // Check synced 2x guest quota locally before hitting backend; show friendly modal instead of redirecting
+        if (!isSignedIn && isGuestQuotaReached()) {
+            setIsAiModalOpen(false);
+            setShowGuestQuotaModal(true);
             return;
         }
 
@@ -491,16 +393,29 @@ export default function DestinationPage({
         setIsAiModalOpen(false);
 
         try {
-            const token = await getToken();
+            const token = isSignedIn ? await getToken() : null;
 
-            // Helper to convert UI slot label into HH:MM
-            const resolveSlotTime = (slot: string, indexInDay: number): string => {
-                if (slot.includes('08:00')) return '08:00';
-                if (slot.includes('12:30')) return '12:30';
-                if (slot.includes('16:00')) return '16:00';
-                if (slot.includes('19:30')) return '19:30';
-                const fallbackSlots = ['09:00', '12:30', '16:00', '19:30'];
-                return fallbackSlots[indexInDay % fallbackSlots.length];
+            // Helper to convert UI slot label into HH:MM with automatic 90-min offset for same-slot items
+            const addMinutesToTime = (baseTime: string, minutesToAdd: number): string => {
+                const [h, m] = baseTime.split(':').map(Number);
+                const totalMinutes = Math.min(23 * 60 + 45, h * 60 + m + minutesToAdd);
+                const nh = Math.floor(totalMinutes / 60);
+                const nm = totalMinutes % 60;
+                return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`;
+            };
+
+            const resolveSlotTime = (slot: string, indexInDay: number, sameSlotIndex: number): string => {
+                let baseTime = '';
+                if (slot.includes('08:00')) baseTime = '08:00';
+                else if (slot.includes('12:30')) baseTime = '12:30';
+                else if (slot.includes('16:00')) baseTime = '16:00';
+                else if (slot.includes('19:30')) baseTime = '19:30';
+                else {
+                    const fallbackSlots = ['09:00', '12:30', '16:00', '19:30'];
+                    baseTime = fallbackSlots[indexInDay % fallbackSlots.length];
+                    return addMinutesToTime(baseTime, Math.floor(indexInDay / fallbackSlots.length) * 60);
+                }
+                return addMinutesToTime(baseTime, sameSlotIndex * 90);
             };
 
             const resolveCategoryType = (cat: PlaceCategory): string => {
@@ -522,7 +437,7 @@ export default function DestinationPage({
                 }, totalDays);
                 resolvedDays = Math.max(1, maxScheduledDay);
             } else if (aiDuration === 'Fleksibel') {
-                resolvedDays = chosenPlaceNames.length > 0 ? Math.min(3, Math.max(1, Math.ceil(chosenPlaceNames.length / 3))) : 2;
+                resolvedDays = chosenPlaceNames.length > 0 ? Math.min(5, Math.max(1, Math.ceil(chosenPlaceNames.length / 3))) : 2;
             } else {
                 resolvedDays = parseInt(aiDuration, 10) || 2;
             }
@@ -533,13 +448,17 @@ export default function DestinationPage({
                 const itineraryDays = Array.from({ length: resolvedDays }, (_, idx) => {
                     const dayNumber = idx + 1;
                     const dayPlaceIds = selectedIds.filter((id) => (scheduleMap[id]?.day || 1) === dayNumber);
+                    const slotCounts: Record<string, number> = {};
                     const activities = dayPlaceIds
                         .map((id, actIdx) => {
                             const place = places.find((p) => p.id === id);
                             if (!place) return null;
                             const sched = scheduleMap[id] || { day: dayNumber, timeSlot: 'Waktu Fleksibel' };
+                            const slotKey = sched.timeSlot || 'Waktu Fleksibel';
+                            const sameSlotIdx = slotCounts[slotKey] || 0;
+                            slotCounts[slotKey] = sameSlotIdx + 1;
                             return {
-                                time: resolveSlotTime(sched.timeSlot, actIdx),
+                                time: resolveSlotTime(slotKey, actIdx, sameSlotIdx),
                                 activity: place.name,
                                 place_name: place.name,
                                 description: place.hook,
@@ -594,7 +513,33 @@ export default function DestinationPage({
                 ...(manualPlanData ? { plan_data: manualPlanData } : {}),
             };
 
-            if (sourceMode === 'manual') {
+            if (!isSignedIn) {
+                // Guest Mode: stateless SSE generation → save to localStorage → preview page
+                let navigated = false;
+                await tripService.createTripStreaming(
+                    payload,
+                    null,
+                    () => {},
+                    () => {},
+                    (msg) => {
+                        throw new Error(msg);
+                    },
+                    {
+                        onGuestSkeletonComplete: (guestTripResponse) => {
+                            saveGuestDraftTrip(guestTripResponse);
+                            sessionStorage.removeItem(draftStorageKey);
+                            if (!navigated) {
+                                navigated = true;
+                                toast.success(`Pratinjau rencana ke ${displayName} siap! ✨`);
+                                router.push('/trips/preview');
+                            }
+                        },
+                        onGuestLogisticsComplete: (logisticsPatch, tripId) => {
+                            patchGuestDraftLogistics(logisticsPatch, tripId);
+                        },
+                    }
+                );
+            } else if (sourceMode === 'manual') {
                 await tripService.createTripStreaming(
                     payload,
                     token,
@@ -625,6 +570,13 @@ export default function DestinationPage({
             }
         } catch (err: any) {
             setIsGenerating(false);
+            if (err?.code === 'guest_quota_exceeded' || err?.status === 429) {
+                markGuestQuotaExhausted(err?.limit ?? GUEST_GENERATE_LIMIT);
+                setGuestRemaining(0);
+                setIsAiModalOpen(false);
+                setShowGuestQuotaModal(true);
+                return;
+            }
             if (err?.code === 'free_tier_limit' || err?.status === 403 || err?.message?.includes('PRO')) {
                 setShowUpgrade(true);
                 return;
@@ -849,6 +801,11 @@ export default function DestinationPage({
                 </div>
 
                 <UpgradeModal isOpen={showUpgrade} onClose={() => setShowUpgrade(false)} />
+                <GuestQuotaModal
+                    isOpen={showGuestQuotaModal}
+                    onClose={() => setShowGuestQuotaModal(false)}
+                    redirectUrl={`/explore/${slug}`}
+                />
             </div>
         );
     }
@@ -862,6 +819,8 @@ export default function DestinationPage({
                     slug={staticDest?.slug ?? slug}
                     mood="landscape"
                     size="header"
+                    imageUrl={heroImageUrl}
+                    isExternalLoading={isLoadingDiscovery}
                     alt={`Landmark ${displayName}`}
                     className="!absolute inset-0 !aspect-auto !h-full !rounded-none opacity-85"
                 />
@@ -870,7 +829,7 @@ export default function DestinationPage({
                 {/* Top Controls */}
                 <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-4 pt-5 z-20">
                     <Link
-                        href="/dashboard"
+                        href={isSignedIn ? '/dashboard' : '/explore'}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 shadow-sm border border-zinc-200 hover:bg-white transition-colors text-xs font-bold text-zinc-950"
                     >
                         <ArrowLeft className="w-3.5 h-3.5 text-zinc-950" />
@@ -905,10 +864,15 @@ export default function DestinationPage({
                     <h1 className="font-display text-white text-2xl md:text-3xl font-bold tracking-tight leading-snug">
                         {displayName}
                     </h1>
-                    <p className="text-zinc-300 text-xs mt-1 leading-relaxed max-w-xl">
-                        {staticDest?.tagline ??
-                            `Pilih destinasi favoritmu di bawah. Kamu bebas mengatur jadwal sendiri atau langsung terima rute siap jalan dari Miru.`}
-                    </p>
+                    {isLoadingDiscovery && !heroTagline ? (
+                        <div className="h-3.5 w-64 max-w-full bg-white/20 rounded-full animate-pulse mt-2" />
+                    ) : (
+                        <p className="text-zinc-300 text-xs mt-1 leading-relaxed max-w-xl">
+                            {heroTagline ??
+                                staticDest?.tagline ??
+                                `Pilih destinasi favoritmu di bawah. Kamu bebas mengatur jadwal sendiri atau langsung terima rute siap jalan dari Miru.`}
+                        </p>
+                    )}
                 </div>
             </div>
 
@@ -955,10 +919,10 @@ export default function DestinationPage({
                         </button>
                     );
                 })}
-                {isEnrichingPlaces && (
+                {isLoadingDiscovery && (
                     <span className="shrink-0 inline-flex items-center gap-1 text-xs text-teal-700 font-semibold ml-auto">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Memuat spot lokal...
+                        Mengurasi {displayName}...
                     </span>
                 )}
             </div>
@@ -972,56 +936,104 @@ export default function DestinationPage({
                 </div>
             </div>
 
-            {/* Pickable Places List */}
+            {/* Pickable Places List — Skeleton Shimmer UI on cache miss (zero static flash) */}
             <div className="px-4 pt-3 space-y-3">
-                {filteredPlaces.map((place) => {
-                    const isSelected = selectedIds.includes(place.id);
-                    return (
-                        <div
-                            key={place.id}
-                            onClick={() => togglePlace(place.id)}
-                            className={cn(
-                                'p-4 rounded-2xl border transition-all cursor-pointer flex items-start justify-between gap-3',
-                                isSelected
-                                    ? 'border-2 border-zinc-950 bg-zinc-50/90 shadow-sm'
-                                    : 'border-zinc-200 bg-white hover:border-zinc-400'
-                            )}
-                        >
-                            <div className="space-y-1 flex-1 min-w-0">
-                                <span className="inline-block text-xs font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">
-                                    {place.badge}
-                                </span>
-                                <h3 className="text-sm font-bold text-zinc-950 pt-0.5">{place.name}</h3>
-                                <p className="text-xs text-zinc-500 leading-relaxed">{place.hook}</p>
+                {isLoadingDiscovery ? (
+                    <div className="space-y-3" aria-busy="true" aria-live="polite">
+                        <div className="p-4 rounded-2xl bg-teal-50/70 border border-teal-200/80 flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-zinc-950 text-white flex items-center justify-center shrink-0">
+                                <Loader2 className="w-4 h-4 animate-spin text-teal-400" />
                             </div>
-                            <button
-                                type="button"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    togglePlace(place.id);
-                                }}
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-zinc-950">
+                                    Miru sedang mengurasi tempat terbaik &amp; kuliner khas {displayName}...
+                                </p>
+                                <p className="text-[11px] text-zinc-600 mt-0.5">
+                                    Menyiapkan spot eksotik, kuliner lokal autentik, dan hidden gem pilihan untukmu.
+                                </p>
+                            </div>
+                        </div>
+                        {[1, 2, 3, 4, 5].map((n) => (
+                            <div
+                                key={n}
+                                className="p-4 rounded-2xl border border-zinc-200 bg-white flex items-start justify-between gap-3 animate-pulse"
+                            >
+                                <div className="space-y-2 flex-1 min-w-0">
+                                    <div className="h-5 w-28 rounded-md bg-zinc-200/80" />
+                                    <div className="h-4 w-48 rounded-md bg-zinc-200" />
+                                    <div className="h-3 w-full rounded-md bg-zinc-100" />
+                                    <div className="h-3 w-3/4 rounded-md bg-zinc-100" />
+                                </div>
+                                <div className="h-8 w-16 rounded-xl bg-zinc-200/80 shrink-0" />
+                            </div>
+                        ))}
+                    </div>
+                ) : discoveryError && places.length === 0 ? (
+                    <div className="p-6 rounded-2xl border border-zinc-200 bg-zinc-50 text-center space-y-3">
+                        <p className="text-sm font-bold text-zinc-950">
+                            Belum bisa memuat rekomendasi {displayName}
+                        </p>
+                        <p className="text-xs text-zinc-500 max-w-xs mx-auto leading-relaxed">
+                            {discoveryError}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => setDiscoveryRetryCount((c) => c + 1)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold transition-colors"
+                        >
+                            Coba Muat Ulang
+                        </button>
+                    </div>
+                ) : (
+                    filteredPlaces.map((place) => {
+                        const isSelected = selectedIds.includes(place.id);
+                        return (
+                            <div
+                                key={place.id}
+                                onClick={() => togglePlace(place.id)}
                                 className={cn(
-                                    'shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1',
+                                    'p-4 rounded-2xl border transition-all cursor-pointer flex items-start justify-between gap-3',
                                     isSelected
-                                        ? 'bg-zinc-950 text-white'
-                                        : 'bg-zinc-100 text-zinc-800 hover:bg-zinc-200'
+                                        ? 'border-2 border-zinc-950 bg-zinc-50/90 shadow-sm'
+                                        : 'border-zinc-200 bg-white hover:border-zinc-400'
                                 )}
                             >
-                                {isSelected ? (
-                                    <>
-                                        <Check className="w-3.5 h-3.5 text-teal-400" />
-                                        <span>Dipilih</span>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Plus className="w-3.5 h-3.5" />
-                                        <span>Pilih</span>
-                                    </>
-                                )}
-                            </button>
-                        </div>
-                    );
-                })}
+                                <div className="space-y-1 flex-1 min-w-0">
+                                    <span className="inline-block text-xs font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">
+                                        {place.badge}
+                                    </span>
+                                    <h3 className="text-sm font-bold text-zinc-950 pt-0.5">{place.name}</h3>
+                                    <p className="text-xs text-zinc-500 leading-relaxed">{place.hook}</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        togglePlace(place.id);
+                                    }}
+                                    className={cn(
+                                        'shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1',
+                                        isSelected
+                                            ? 'bg-zinc-950 text-white'
+                                            : 'bg-zinc-100 text-zinc-800 hover:bg-zinc-200'
+                                    )}
+                                >
+                                    {isSelected ? (
+                                        <>
+                                            <Check className="w-3.5 h-3.5 text-teal-400" />
+                                            <span>Dipilih</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Plus className="w-3.5 h-3.5" />
+                                            <span>Pilih</span>
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+                        );
+                    })
+                )}
 
                 {/* Add Custom Place Input */}
                 <form onSubmit={handleAddCustomSpot} className="pt-2 flex gap-2">
@@ -1080,24 +1092,36 @@ export default function DestinationPage({
 
                         {/* Flexible Duration Selector */}
                         <div>
-                            <p className="text-xs font-bold text-zinc-900 mb-2">Durasi Perjalanan (Bisa Fleksibel)</p>
-                            <div className="grid grid-cols-4 gap-2">
+                            <p className="text-xs font-bold text-zinc-900 mb-2">Durasi Perjalanan (Gratis s/d 5 Hari)</p>
+                            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                                 {[
-                                    { id: 'Fleksibel', label: '✨ Fleksibel' },
-                                    { id: '1', label: '1 Hari' },
-                                    { id: '2', label: '2 Hari' },
-                                    { id: '3', label: '3 Hari' },
+                                    { id: 'Fleksibel', label: '✨ Fleksibel', pro: false },
+                                    { id: '1', label: '1 Hari', pro: false },
+                                    { id: '2', label: '2 Hari', pro: false },
+                                    { id: '3', label: '3 Hari', pro: false },
+                                    { id: '4', label: '4 Hari', pro: false },
+                                    { id: '5', label: '5 Hari', pro: false },
+                                    { id: '7', label: '7 Hari · PRO', pro: true },
                                 ].map((d) => {
                                     const active = aiDuration === d.id;
+                                    const locked = d.pro && !isPro;
                                     return (
                                         <button
                                             key={d.id}
                                             type="button"
-                                            onClick={() => setAiDuration(d.id as any)}
+                                            onClick={() => {
+                                                if (locked) {
+                                                    setShowUpgrade(true);
+                                                    return;
+                                                }
+                                                setAiDuration(d.id as any);
+                                            }}
                                             className={cn(
                                                 'py-2.5 px-2 rounded-xl text-xs font-bold transition-all',
                                                 active
                                                     ? 'border-2 border-zinc-950 bg-zinc-950 text-white'
+                                                    : locked
+                                                    ? 'border border-dashed border-zinc-300 bg-zinc-50 text-zinc-500 hover:border-zinc-950'
                                                     : 'border border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
                                             )}
                                         >
@@ -1139,6 +1163,14 @@ export default function DestinationPage({
                                 })}
                             </div>
                         </div>
+
+                        {!isSignedIn && (
+                            <p className="text-[11px] font-medium text-zinc-500 text-center">
+                                {guestRemaining > 0
+                                    ? `Mode Tamu: tersisa ${guestRemaining} dari ${GUEST_GENERATE_LIMIT} percobaan gratis (semua draf tersimpan otomatis)`
+                                    : `Batas ${GUEST_GENERATE_LIMIT}x percobaan tamu tercapai — masuk gratis untuk lanjut`}
+                            </p>
+                        )}
 
                         <button
                             type="button"
@@ -1209,6 +1241,11 @@ export default function DestinationPage({
             </div>
 
             <UpgradeModal isOpen={showUpgrade} onClose={() => setShowUpgrade(false)} />
+            <GuestQuotaModal
+                isOpen={showGuestQuotaModal}
+                onClose={() => setShowGuestQuotaModal(false)}
+                redirectUrl={`/explore/${slug}`}
+            />
         </div>
     );
 }

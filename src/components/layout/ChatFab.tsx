@@ -10,6 +10,7 @@ import type { Components } from 'react-markdown';
 import TypewriterText from '@/components/ui/TypewriterText';
 import QuickPrompts from '@/components/trip/chat/QuickPrompts';
 import UpgradeModal from '@/components/ui/UpgradeModal';
+import { useGuestConversionGate } from '@/hooks/useGuestConversionGate';
 
 // Shared markdown styles — clean light theme
 const markdownComponents: Components = {
@@ -60,7 +61,8 @@ const CHAT_LIMIT = 5;
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function ChatFab({ tripId }: ChatFabProps) {
-    const { getToken } = useAuth();
+    const { getToken, isSignedIn } = useAuth();
+    const { requireAuthForAction } = useGuestConversionGate();
     const [isOpen, setIsOpen] = useState(false);
     const [showUpgrade, setShowUpgrade] = useState(false);
     const [messages, setMessages] = useState<Message[]>([
@@ -96,10 +98,10 @@ export default function ChatFab({ tripId }: ChatFabProps) {
     }, [getToken]);
 
     useEffect(() => {
-        if (isOpen && usage === null) {
+        if (isOpen && isSignedIn && usage === null) {
             fetchUsage();
         }
-    }, [isOpen, usage, fetchUsage]);
+    }, [isOpen, isSignedIn, usage, fetchUsage]);
 
     // ── Scroll helpers ────────────────────────────────────────────────────────
 
@@ -338,7 +340,15 @@ export default function ChatFab({ tripId }: ChatFabProps) {
 
             {/* ── FAB ─────────────────────────────────────────────────────── */}
             <button
-                onClick={() => setIsOpen((prev) => !prev)}
+                onClick={() => {
+                    if (!isOpen && !requireAuthForAction(
+                        { type: 'chat' },
+                        'Masuk gratis untuk mulai chat dengan Miru AI ✨'
+                    )) {
+                        return;
+                    }
+                    setIsOpen((prev) => !prev);
+                }}
                 className={`fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-50 flex items-center gap-2 h-12 px-5 rounded-full shadow-xl font-bold text-white text-sm transition-all duration-200 active:scale-95 ${isOpen
                     ? 'bg-zinc-800 hover:bg-zinc-700'
                     : 'bg-zinc-950 hover:bg-zinc-800'

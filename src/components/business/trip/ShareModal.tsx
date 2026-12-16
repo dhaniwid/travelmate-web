@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Loader2, Trash2, Crown } from 'lucide-react';
+import { Loader2, Trash2, Crown, Lock, Sparkles, Copy, Check } from 'lucide-react';
 import { collaborationService } from '@/services/collaborationService';
 import { Collaborator } from '@/types';
 import { toast } from 'sonner';
@@ -17,9 +17,19 @@ interface ShareModalProps {
     tripId: string;
     currentUserRole?: string; // e.g. 'owner', 'editor'
     currentUserId?: string;
+    isPro?: boolean;
+    onUpgrade?: () => void;
 }
 
-export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, currentUserId }: ShareModalProps) {
+export default function ShareModal({
+    isOpen,
+    onClose,
+    tripId,
+    currentUserRole,
+    currentUserId,
+    isPro = false,
+    onUpgrade,
+}: ShareModalProps) {
     const [email, setEmail] = useState('');
     const [role, setRole] = useState('editor');
     const [isLoading, setIsLoading] = useState(false);
@@ -43,7 +53,6 @@ export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, c
             setCollaborators(data || []);
         } catch (error) {
             console.error('Failed to fetch collaborators', error);
-            // toast.error('Check console for details'); // Silent fail or show toast
         } finally {
             setIsFetching(false);
         }
@@ -53,15 +62,24 @@ export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, c
         e.preventDefault();
         if (!email) return;
 
+        if (!isPro) {
+            onUpgrade?.();
+            return;
+        }
+
         try {
             setIsLoading(true);
             const token = await getToken();
             await collaborationService.inviteUser(token || '', tripId, email, role);
-            toast.success('Invitation sent successfully!');
+            toast.success('Undangan kolaborator berhasil dikirim! ✨');
             setEmail('');
-            fetchCollaborators(); // Refresh list
+            fetchCollaborators();
         } catch (error: any) {
-            const msg = error.response?.data?.message || 'Failed to invite user. Make sure they are registered.';
+            if (error?.response?.status === 403 && error?.response?.data?.code === 'premium_feature') {
+                onUpgrade?.();
+                return;
+            }
+            const msg = error.response?.data?.message || 'Gagal mengundang pengguna. Pastikan email sudah terdaftar di Miru.';
             toast.error(msg);
         } finally {
             setIsLoading(false);
@@ -69,29 +87,28 @@ export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, c
     };
 
     const handleRemove = async (userId: string) => {
-        if (!confirm('Are you sure you want to remove this person?')) return;
+        if (!confirm('Yakin ingin menghapus kolaborator ini?')) return;
         try {
             const token = await getToken();
             await collaborationService.removeCollaborator(token || '', tripId, userId);
-            toast.success('Collaborator removed.');
+            toast.success('Kolaborator dihapus.');
             setCollaborators(prev => prev.filter(c => c.user_id !== userId));
-        } catch (error) {
-            toast.error('Failed to remove collaborator.');
+        } catch {
+            toast.error('Gagal menghapus kolaborator.');
         }
     };
 
     const handleLeave = async () => {
-        if (!confirm('Are you sure you want to leave this trip?')) return;
+        if (!confirm('Yakin ingin keluar dari trip ini?')) return;
         try {
             if (currentUserId) {
                 const token = await getToken();
                 await collaborationService.removeCollaborator(token || '', tripId, currentUserId);
-                toast.success('You have left the trip.');
+                toast.success('Kamu telah keluar dari trip ini.');
                 onClose();
-                // Ideally redirect to dashboard: window.location.href = '/dashboard';
             }
-        } catch (error) {
-            toast.error('Failed to leave trip.');
+        } catch {
+            toast.error('Gagal keluar dari trip.');
         }
     };
 
@@ -104,50 +121,108 @@ export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, c
         navigator.clipboard.writeText(url);
         setIsCopied(true);
         setTimeout(() => setIsCopied(false), 2000);
-        toast.success('Public link copied!');
+        toast.success('Link publik disalin! 🔗');
     };
 
     return (
         <Dialog open={isOpen} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-md bg-white">
+            <DialogContent className="sm:max-w-md bg-white border-zinc-200 rounded-2xl">
                 <DialogHeader>
-                    <DialogTitle>Share Trip</DialogTitle>
+                    <DialogTitle className="text-lg font-bold text-zinc-950">Bagikan &amp; Kolaborasi Trip</DialogTitle>
                 </DialogHeader>
 
-                {canInvite && (
-                    <form onSubmit={handleInvite} className="flex gap-2 mb-4">
+                {/* Public Read-Only Link — 100% Free */}
+                <div className="space-y-2 pb-4 border-b border-zinc-100">
+                    <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500">Link Publik (Lihat Saja)</h4>
+                        <span className="text-[10px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
+                            Gratis
+                        </span>
+                    </div>
+                    <div className="flex gap-2">
                         <Input
-                            placeholder="Email address"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            className="flex-1"
+                            readOnly
+                            value={typeof window !== 'undefined' ? `${window.location.origin}/share/${tripId}` : ''}
+                            className="flex-1 bg-zinc-50 border-zinc-200 text-zinc-600 font-mono text-xs rounded-xl"
                         />
-                        <Select value={role} onValueChange={setRole}>
-                            <SelectTrigger className="w-[110px]">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className='bg-white'>
-                                <SelectItem value="editor">Editor</SelectItem>
-                                <SelectItem value="viewer">Viewer</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <Button type="submit" disabled={isLoading}>
-                            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Invite'}
+                        <Button
+                            onClick={handleCopyLink}
+                            variant="outline"
+                            className="min-w-[84px] rounded-xl border-zinc-200 text-zinc-900 font-bold text-xs gap-1.5 hover:bg-zinc-100"
+                        >
+                            {isCopied ? <><Check className="w-3.5 h-3.5 text-teal-600" /> Disalin</> : <><Copy className="w-3.5 h-3.5" /> Salin</>}
                         </Button>
-                    </form>
+                    </div>
+                </div>
+
+                {/* Invite Collaborator — PRO Feature */}
+                {canInvite && (
+                    <div className="space-y-2.5 pt-1">
+                        <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500">Undang Kolaborator</h4>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-white bg-zinc-950 px-2 py-0.5 rounded-full">
+                                <Sparkles className="w-2.5 h-2.5 text-teal-400" /> PRO
+                            </span>
+                        </div>
+
+                        {isPro ? (
+                            <form onSubmit={handleInvite} className="flex gap-2">
+                                <Input
+                                    placeholder="Alamat email teman..."
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                    className="flex-1 rounded-xl border-zinc-200 bg-zinc-50 focus:bg-white text-sm"
+                                />
+                                <Select value={role} onValueChange={setRole}>
+                                    <SelectTrigger className="w-[104px] rounded-xl border-zinc-200 text-xs font-semibold">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-white">
+                                        <SelectItem value="editor">Editor</SelectItem>
+                                        <SelectItem value="viewer">Viewer</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <Button
+                                    type="submit"
+                                    disabled={isLoading}
+                                    className="rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-bold px-4"
+                                >
+                                    {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Undang'}
+                                </Button>
+                            </form>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => onUpgrade?.()}
+                                className="w-full flex items-center gap-3 p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 hover:border-zinc-950 transition-colors text-left"
+                            >
+                                <div className="w-9 h-9 rounded-lg bg-zinc-950 flex items-center justify-center shrink-0">
+                                    <Lock className="w-4 h-4 text-teal-400" />
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <p className="text-xs font-bold text-zinc-950">Edit bareng teman &amp; keluarga</p>
+                                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                                        Upgrade ke PRO Trip Pass untuk mengundang editor &amp; kolaborator.
+                                    </p>
+                                </div>
+                                <span className="shrink-0 text-[11px] font-bold text-white bg-zinc-950 px-3 py-1.5 rounded-full">
+                                    Upgrade →
+                                </span>
+                            </button>
+                        )}
+                    </div>
                 )}
 
-                <div className="space-y-4">
-                    <h4 className="text-sm font-medium text-slate-500">People with access</h4>
+                <div className="space-y-3 pt-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500">Orang dengan akses</h4>
                     {isFetching ? (
-                        <div className="flex justify-center p-4"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>
+                        <div className="flex justify-center p-4"><Loader2 className="w-5 h-5 animate-spin text-zinc-400" /></div>
                     ) : (
-                        <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
-                            {/* Static Owner Row */}
+                        <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
                             {currentUserRole === 'owner' && user && (
-                                <div className="flex items-center justify-between p-2 rounded-lg bg-amber-50/50 hover:bg-amber-50 transition-colors border border-amber-100/50">
+                                <div className="flex items-center justify-between p-2.5 rounded-xl bg-zinc-50 border border-zinc-200/80">
                                     <div className="flex items-center gap-3">
-                                        <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center text-xs font-bold text-amber-700 border border-amber-200 shadow-sm overflow-hidden">
+                                        <div className="w-8 h-8 rounded-full bg-zinc-950 text-white flex items-center justify-center text-xs font-bold overflow-hidden">
                                             {user.imageUrl ? (
                                                 <img src={user.imageUrl} alt={user.fullName || 'Owner'} className="w-full h-full object-cover" />
                                             ) : (
@@ -155,23 +230,23 @@ export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, c
                                             )}
                                         </div>
                                         <div>
-                                            <p className="text-sm font-medium text-slate-900 leading-tight">
-                                                {user.fullName || 'You'} <span className="text-slate-400 font-normal ml-1">(You)</span>
+                                            <p className="text-xs font-bold text-zinc-950 leading-tight">
+                                                {user.fullName || 'Kamu'} <span className="text-zinc-400 font-normal ml-1">(Kamu)</span>
                                             </p>
-                                            <p className="text-xs text-slate-500">{user.primaryEmailAddress?.emailAddress}</p>
+                                            <p className="text-[11px] text-zinc-500">{user.primaryEmailAddress?.emailAddress}</p>
                                         </div>
                                     </div>
-                                    <span className="text-xs px-2 py-1 rounded-full font-medium capitalize flex items-center gap-1 bg-amber-100 text-amber-700">
+                                    <span className="text-[10px] px-2 py-1 rounded-full font-bold flex items-center gap-1 bg-amber-50 text-amber-700 border border-amber-200">
                                         <Crown className="w-3 h-3 text-amber-600" />
-                                        Owner
+                                        Pemilik
                                     </span>
                                 </div>
                             )}
 
                             {collaborators?.filter(c => c.user_id !== currentUserId).map((collab) => (
-                                <div key={collab.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 transition-colors">
+                                <div key={collab.id} className="flex items-center justify-between p-2.5 rounded-xl hover:bg-zinc-50 transition-colors border border-transparent hover:border-zinc-200">
                                     <div className="flex items-center gap-3">
-                                        <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-xs font-bold text-indigo-600 border border-indigo-200 shadow-sm overflow-hidden">
+                                        <div className="w-8 h-8 rounded-full bg-teal-50 text-teal-700 border border-teal-200 flex items-center justify-center text-xs font-bold overflow-hidden">
                                             {collab.user?.avatar_url ? (
                                                 <img src={collab.user.avatar_url} alt={collab.user.name} className="w-full h-full object-cover" />
                                             ) : (
@@ -179,23 +254,18 @@ export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, c
                                             )}
                                         </div>
                                         <div>
-                                            <p className="text-sm font-medium text-slate-900 leading-tight">
-                                                {collab.user?.name || 'Unknown User'}
-                                                {collab.user_id === currentUserId && <span className="text-slate-400 font-normal ml-1">(You)</span>}
+                                            <p className="text-xs font-bold text-zinc-950 leading-tight">
+                                                {collab.user?.name || 'Pengguna'}
                                             </p>
-                                            <p className="text-xs text-slate-500">{collab.user?.email || '-'}</p>
+                                            <p className="text-[11px] text-zinc-500">{collab.user?.email || '-'}</p>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <span className={`text-xs px-2 py-1 rounded-full font-medium capitalize flex items-center gap-1 ${collab.role === 'owner' ? 'bg-amber-100 text-amber-700' :
-                                            collab.role === 'editor' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'
-                                            }`}>
-                                            {collab.role === 'owner' && <Crown className="w-3 h-3 text-amber-600" />}
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] px-2 py-1 rounded-full font-bold capitalize bg-zinc-100 text-zinc-700">
                                             {collab.role}
                                         </span>
-
                                         {isOwner && collab.role !== 'owner' && (
-                                            <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => handleRemove(collab.user_id)}>
+                                            <Button variant="ghost" size="icon" className="h-7 w-7 text-zinc-400 hover:text-rose-600 hover:bg-rose-50" onClick={() => handleRemove(collab.user_id)}>
                                                 <Trash2 className="w-3.5 h-3.5" />
                                             </Button>
                                         )}
@@ -206,30 +276,10 @@ export default function ShareModal({ isOpen, onClose, tripId, currentUserRole, c
                     )}
                 </div>
 
-                <hr className="my-4 border-slate-100" />
-
-                <div className="space-y-3">
-                    <h4 className="text-sm font-medium text-slate-700">Public Link (View Only)</h4>
-                    <div className="flex gap-2">
-                        <Input
-                            readOnly
-                            value={typeof window !== 'undefined' ? `${window.location.origin}/share/${tripId}` : ''}
-                            className="flex-1 bg-slate-50 text-slate-500 font-mono text-xs"
-                        />
-                        <Button
-                            onClick={handleCopyLink}
-                            variant="outline"
-                            className="min-w-[80px]"
-                        >
-                            {isCopied ? 'Copied!' : 'Copy'}
-                        </Button>
-                    </div>
-                </div>
-
                 {!isOwner && (
-                    <div className="mt-4 pt-4 border-t border-slate-100 flex justify-end">
-                        <Button variant="outline" size="sm" className="text-red-500 hover:text-red-600 hover:bg-red-50 border-red-200" onClick={handleLeave}>
-                            Leave Trip
+                    <div className="mt-2 pt-3 border-t border-zinc-100 flex justify-end">
+                        <Button variant="outline" size="sm" className="text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200 rounded-xl text-xs font-bold" onClick={handleLeave}>
+                            Keluar dari Trip
                         </Button>
                     </div>
                 )}

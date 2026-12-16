@@ -30,6 +30,7 @@ interface ItineraryTimelineProps {
     onReplace?: (day: number, index: number) => void;
     onDelete?: (day: number, index: number) => void;
     onAddBelow?: (day: number, index: number, time: string) => void;
+    onTimeChange?: (day: number, index: number, time: string) => void;
     destinationName: string;
     activeDay: number;
     selectedActivityId: string | null;
@@ -47,6 +48,7 @@ export default function ItineraryTimeline({
     onReplace,
     onDelete,
     onAddBelow,
+    onTimeChange,
     destinationName,
     activeDay,
     selectedActivityId,
@@ -72,10 +74,12 @@ export default function ItineraryTimeline({
     }
 
     const activities = React.useMemo(() => {
-        let list = [...(dayPlan?.activities || [])].sort((a, b) =>
-            (a.time || '').localeCompare(b.time || '')
-        );
-        if (!isPro) list = list.filter(act => !act.is_hidden_gem);
+        let list = (dayPlan?.activities || []).map((act, originalIndex) => ({
+            act,
+            originalIndex,
+        }));
+        list.sort((a, b) => (a.act.time || '').localeCompare(b.act.time || ''));
+        if (!isPro) list = list.filter(item => !item.act.is_hidden_gem);
         return list;
     }, [dayPlan?.activities, isPro]);
 
@@ -90,14 +94,15 @@ export default function ItineraryTimeline({
         }
     }, [activeDay]);
 
-    const renderActivity = (act: Activity, idx: number, total: number, dayNum: number) => {
-        const activityId = `${dayNum}-${idx}`;
-        const isSelected = selectedActivityId === activityId;
+    const renderActivity = (item: { act: Activity; originalIndex: number }, idx: number, total: number, dayNum: number) => {
+        const { act, originalIndex } = item;
+        const activityId = `${dayNum}-${originalIndex}`;
+        const isSelected = selectedActivityId === activityId || (idx === 0 && selectedActivityId === `${dayNum}-0`);
 
         return (
             <div
                 key={activityId}
-                id={`activity-${activityId}`}
+                id={`activity-${dayNum}-${idx}`}
                 className="relative pl-9 pb-4 last:pb-0"
             >
                 {/* Connector line — Uber route timeline style */}
@@ -117,10 +122,11 @@ export default function ItineraryTimeline({
                     activity={act}
                     tripId={plan.trip_id}
                     dayIndex={dayNum - 1}
-                    activityIndex={idx}
-                    onReplace={() => onReplace?.(dayNum, idx)}
-                    onDelete={() => onDelete?.(dayNum, idx)}
-                    onAddBelow={(time: string) => onAddBelow?.(dayNum, idx, time)}
+                    activityIndex={originalIndex}
+                    onReplace={() => onReplace?.(dayNum, originalIndex)}
+                    onDelete={() => onDelete?.(dayNum, originalIndex)}
+                    onAddBelow={(time: string) => onAddBelow?.(dayNum, originalIndex, time)}
+                    onTimeChange={(newTime: string) => onTimeChange?.(dayNum, originalIndex, newTime)}
                     destinationName={destinationName}
                     isSelected={isSelected}
                     isExpanded={isSelected}

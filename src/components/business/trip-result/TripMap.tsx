@@ -61,6 +61,12 @@ const CITY_COORDS: Record<string, { lat: number; lng: number }> = {
     makassar: { lat: -5.1477, lng: 119.4327 },
     palembang: { lat: -2.9761, lng: 104.7754 },
     manado: { lat: 1.4748, lng: 124.8421 },
+    banyuwangi: { lat: -8.2192, lng: 114.3691 },
+    malang: { lat: -7.9666, lng: 112.6326 },
+    solo: { lat: -7.5755, lng: 110.8243 },
+    surakarta: { lat: -7.5755, lng: 110.8243 },
+    belitung: { lat: -2.7411, lng: 107.6331 },
+    bogor: { lat: -6.5971, lng: 106.8060 },
     labuan_bajo: { lat: -8.4967, lng: 119.8888 },
     raja_ampat: { lat: -0.5649, lng: 130.5262 },
     komodo: { lat: -8.5533, lng: 119.4891 },
@@ -217,16 +223,19 @@ export default function TripMap({ itinerary, destination, selectedActivityId, on
         return getDestinationCoords(destination);
     }, [allPins, destination]);
 
-    // Route polylines per day
+    // Route polylines per day (filtered by activeDays when provided)
     const dayRoutes = useMemo(() => {
-        return itinerary.map((dayItem) => {
-            const color = DAY_COLORS[(dayItem.day - 1) % DAY_COLORS.length];
-            const path = dayItem.activities
-                .filter(a => isValidCoordinate(a.latitude, a.longitude))
-                .map(a => ({ lat: a.latitude!, lng: a.longitude! }));
-            return { day: dayItem.day, color, path };
-        }).filter(r => r.path.length > 1);
-    }, [itinerary]);
+        return itinerary
+            .filter((dayItem) => !activeDays || activeDays.has(dayItem.day))
+            .map((dayItem) => {
+                const color = DAY_COLORS[(dayItem.day - 1) % DAY_COLORS.length];
+                const path = dayItem.activities
+                    .filter(a => isValidCoordinate(a.latitude, a.longitude))
+                    .map(a => ({ lat: a.latitude!, lng: a.longitude! }));
+                return { day: dayItem.day, color, path };
+            })
+            .filter(r => r.path.length > 1);
+    }, [itinerary, activeDays]);
 
     if (!isLoaded) return <div className="w-full h-full bg-zinc-100 animate-pulse rounded-2xl" />;
 

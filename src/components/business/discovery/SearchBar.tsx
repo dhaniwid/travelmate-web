@@ -1,10 +1,57 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { MapPin, Search, X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useRouter } from 'next/navigation';
 import { getAllDestinationSlugs, getDestination } from '@/data/destinations';
+import LiveVibeCheck from '@/components/business/discovery/LiveVibeCheck';
+
+interface QuickCity {
+    slug: string;
+    name: string;
+    tagline: string;
+    aliases?: string[];
+}
+
+// Extra seeded Indonesian destinations beyond static destinations.ts
+const EXTRA_INDONESIAN_CITIES: QuickCity[] = [
+    { slug: 'banyuwangi', name: 'Banyuwangi', tagline: 'Kawah Ijen, Pantai Pulau Merah & kuliner Osing', aliases: ['ijen'] },
+    { slug: 'malang', name: 'Malang', tagline: 'Kota apel sejuk, Batu & gerbang Bromo', aliases: ['batu', 'bromo'] },
+    { slug: 'solo', name: 'Solo', tagline: 'Keraton Surakarta, batik & kuliner legendaris', aliases: ['surakarta'] },
+    { slug: 'raja-ampat', name: 'Raja Ampat', tagline: 'Kepulauan karst Wayag & surga bawah laut Papua', aliases: ['ampat', 'wayag'] },
+    { slug: 'belitung', name: 'Belitung', tagline: 'Pantai granit putih Tanjung Tinggi & pulau eksotis', aliases: ['babel'] },
+    { slug: 'bogor', name: 'Bogor', tagline: 'Kebun Raya sejuk, kafe alam & kuliner kota hujan', aliases: ['puncak'] },
+];
+
+const EXTRA_ALIASES: Record<string, string[]> = {
+    yogyakarta: ['jogja', 'jogjakarta', 'yogya'],
+    'labuan-bajo': ['bajo', 'komodo', 'flores'],
+    bali: ['ubud', 'canggu', 'seminyak', 'denpasar'],
+};
+
+function getAllQuickCities(): QuickCity[] {
+    const base: QuickCity[] = getAllDestinationSlugs()
+        .map((slug): QuickCity | null => {
+            const d = getDestination(slug);
+            if (!d) return null;
+            return {
+                slug: d.slug,
+                name: d.name,
+                tagline: d.tagline,
+                aliases: EXTRA_ALIASES[d.slug],
+            };
+        })
+        .filter((x): x is QuickCity => x !== null);
+
+    const existing = new Set(base.map((b) => b.slug));
+    for (const extra of EXTRA_INDONESIAN_CITIES) {
+        if (!existing.has(extra.slug)) {
+            base.push(extra);
+        }
+    }
+    return base;
+}
 
 function slugify(text: string): string {
     return text
@@ -18,7 +65,6 @@ function fuzzyMatch(query: string, target: string): boolean {
     const q = query.toLowerCase();
     const t = target.toLowerCase();
     if (t.includes(q)) return true;
-    // Simple character-sequence match
     let qi = 0;
     for (let i = 0; i < t.length && qi < q.length; i++) {
         if (t[i] === q[qi]) qi++;
@@ -36,6 +82,8 @@ interface SearchBarProps {
     buttonLabel?: string;
     isLoading?: boolean;
     isCompact?: boolean;
+    /** Enables non-overlapping in-flow city pills + Live Vibe Check Editorial Insight card below the input */
+    showLiveVibe?: boolean;
 }
 
 export default function SearchBar({
@@ -46,14 +94,17 @@ export default function SearchBar({
     buttonLabel = 'Eksplor →',
     isLoading = false,
     isCompact = false,
+    showLiveVibe = false,
 }: SearchBarProps) {
     const router = useRouter();
     const [query, setQuery] = useState(externalCity ?? '');
-    const [suggestions, setSuggestions] = useState<string[]>([]);
+    const [suggestions, setSuggestions] = useState<QuickCity[]>([]);
     const [open, setOpen] = useState(false);
     const [activeIndex, setActiveIndex] = useState(-1);
     const inputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+
+    const allCities = getAllQuickCities();
 
     // Keep external state in sync if parent controls value
     useEffect(() => {
@@ -62,8 +113,6 @@ export default function SearchBar({
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [externalCity]);
-
-    const allSlugs = getAllDestinationSlugs();
 
     function updateQuery(value: string) {
         setQuery(value);
@@ -76,20 +125,20 @@ export default function SearchBar({
             return;
         }
 
-        const matched = allSlugs.filter((slug) => {
-            const dest = getDestination(slug);
-            if (!dest) return false;
-            return fuzzyMatch(value, dest.name) || fuzzyMatch(value, slug);
+        const matched = allCities.filter((c) => {
+            if (fuzzyMatch(value, c.name) || fuzzyMatch(value, c.slug)) return true;
+            return (c.aliases || []).some((alias) => fuzzyMatch(value, alias));
         });
 
-        setSuggestions(matched);
+        setSuggestions(matched.slice(0, 6));
         setOpen(true);
     }
 
-    function navigate(slugOrName: string, isSlug = true) {
+    function navigate(cityOrName: QuickCity | string) {
         setOpen(false);
-        const dest = isSlug ? getDestination(slugOrName) : undefined;
-        const displayName = dest?.name ?? slugOrName.trim();
+        const displayName = typeof cityOrName === 'string' ? cityOrName.trim() : cityOrName.name;
+        const targetSlug = typeof cityOrName === 'string' ? slugify(displayName) : cityOrName.slug;
+
         setQuery(displayName);
         setExternalCity?.(displayName);
 
@@ -98,7 +147,6 @@ export default function SearchBar({
             return;
         }
 
-        const targetSlug = dest?.slug ?? slugify(displayName);
         router.push(`/explore/${targetSlug}`);
     }
 
@@ -112,20 +160,21 @@ export default function SearchBar({
         }
 
         if (activeIndex >= 0 && suggestions[activeIndex]) {
-            navigate(suggestions[activeIndex], true);
+            navigate(suggestions[activeIndex]);
             return;
         }
 
-        // Exact match with a curated suggestion or use custom typed destination
-        const exactSlug = suggestions.find((s) => {
-            const d = getDestination(s);
-            return d?.name.toLowerCase() === query.trim().toLowerCase() || s === slugify(query);
-        });
+        const exactCity = suggestions.find(
+            (c) =>
+                c.name.toLowerCase() === query.trim().toLowerCase() ||
+                c.slug === slugify(query) ||
+                (c.aliases || []).some((a) => a.toLowerCase() === query.trim().toLowerCase())
+        );
 
-        if (exactSlug) {
-            navigate(exactSlug, true);
+        if (exactCity) {
+            navigate(exactCity);
         } else {
-            navigate(query.trim(), false);
+            navigate(query.trim());
         }
     }
 
@@ -154,6 +203,8 @@ export default function SearchBar({
         return () => document.removeEventListener('mousedown', onClickOutside);
     }, []);
 
+    const showOverlayDropdown = !showLiveVibe && open && query.trim().length >= 2;
+
     return (
         <div ref={containerRef} className={`relative w-full ${isCompact ? 'max-w-md ml-auto md:ml-0' : 'w-full'}`}>
             <form onSubmit={handleSubmit} className="relative group">
@@ -169,7 +220,7 @@ export default function SearchBar({
                     autoComplete="off"
                     className={`pl-12 pr-32 rounded-xl border-0 bg-zinc-100 text-zinc-950 placeholder:text-zinc-500 font-medium ring-1 ring-zinc-200/80 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-zinc-950 transition-all ${
                         isCompact ? 'h-11 text-sm' : 'h-14 text-base md:text-lg'
-                    } ${open ? 'rounded-b-none bg-white ring-2 ring-zinc-950' : ''}`}
+                    } ${showOverlayDropdown ? 'rounded-b-none bg-white ring-2 ring-zinc-950' : ''}`}
                     value={query}
                     onChange={(e) => updateQuery(e.target.value)}
                     onKeyDown={handleKeyDown}
@@ -181,7 +232,14 @@ export default function SearchBar({
                 {query && !isLoading && (
                     <button
                         type="button"
-                        onClick={() => { setQuery(''); setExternalCity?.(''); setSuggestions([]); setOpen(false); inputRef.current?.focus(); }}
+                        aria-label="Hapus pencarian"
+                        onClick={() => {
+                            setQuery('');
+                            setExternalCity?.('');
+                            setSuggestions([]);
+                            setOpen(false);
+                            inputRef.current?.focus();
+                        }}
                         className="absolute right-28 top-1/2 -translate-y-1/2 p-1.5 text-zinc-400 hover:text-zinc-900 transition-colors z-10"
                     >
                         <X className="w-4 h-4" />
@@ -202,44 +260,68 @@ export default function SearchBar({
                 </div>
             </form>
 
-            {/* Autocomplete dropdown */}
-            {open && query.trim().length >= 2 && (
+            {/* Non-overlapping In-Flow Suggestions + Live Vibe Check (Landing Page / Explore / Dashboard) */}
+            {showLiveVibe && query.trim().length >= 2 && (
+                <div className="mt-2.5 space-y-2.5">
+                    {open && suggestions.length > 0 && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            {suggestions.map((cityItem, i) => (
+                                <button
+                                    key={cityItem.slug}
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        navigate(cityItem);
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                                        i === activeIndex
+                                            ? 'bg-zinc-950 text-white border-zinc-950'
+                                            : 'bg-white text-zinc-800 border-zinc-200 hover:border-zinc-950 hover:bg-zinc-50'
+                                    }`}
+                                >
+                                    <MapPin className="w-3 h-3 text-teal-600 shrink-0" />
+                                    <span>{cityItem.name}</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <LiveVibeCheck destination={query} />
+                </div>
+            )}
+
+            {/* Classic Overlay Dropdown (only when showLiveVibe is false) */}
+            {showOverlayDropdown && (
                 <ul
                     role="listbox"
                     className="absolute left-0 right-0 bg-white border-2 border-zinc-950 border-t border-t-zinc-200 rounded-b-xl shadow-xl z-50 overflow-hidden"
                 >
-                    {suggestions.map((slug, i) => {
-                        const dest = getDestination(slug);
-                        if (!dest) return null;
-                        return (
-                            <li
-                                key={slug}
-                                role="option"
-                                aria-selected={i === activeIndex}
-                                onMouseDown={() => navigate(slug, true)}
-                                onMouseEnter={() => setActiveIndex(i)}
-                                className={`flex items-center gap-3 px-4 py-3.5 cursor-pointer transition-colors border-b border-zinc-100 last:border-b-0 ${
-                                    i === activeIndex
-                                        ? 'bg-zinc-100 text-zinc-950'
-                                        : 'text-zinc-800 hover:bg-zinc-50'
-                                }`}
-                            >
-                                <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center flex-shrink-0">
-                                    <Search className="w-4 h-4 text-zinc-700" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <span className="font-bold text-sm text-zinc-950 block">{dest.name}</span>
-                                    <span className="text-zinc-500 text-xs line-clamp-1">{dest.tagline}</span>
-                                </div>
-                            </li>
-                        );
-                    })}
-                    {/* Always allow custom destination planning for any typed city */}
-                    {!suggestions.some((s) => getDestination(s)?.name.toLowerCase() === query.trim().toLowerCase()) && (
+                    {suggestions.map((dest, i) => (
+                        <li
+                            key={dest.slug}
+                            role="option"
+                            aria-selected={i === activeIndex}
+                            onMouseDown={() => navigate(dest)}
+                            onMouseEnter={() => setActiveIndex(i)}
+                            className={`flex items-center gap-3 px-4 py-3.5 cursor-pointer transition-colors border-b border-zinc-100 last:border-b-0 ${
+                                i === activeIndex
+                                    ? 'bg-zinc-100 text-zinc-950'
+                                    : 'text-zinc-800 hover:bg-zinc-50'
+                            }`}
+                        >
+                            <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center flex-shrink-0">
+                                <Search className="w-4 h-4 text-zinc-700" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <span className="font-bold text-sm text-zinc-950 block">{dest.name}</span>
+                                <span className="text-zinc-500 text-xs line-clamp-1">{dest.tagline}</span>
+                            </div>
+                        </li>
+                    ))}
+                    {!suggestions.some((c) => c.name.toLowerCase() === query.trim().toLowerCase()) && (
                         <li
                             role="option"
-                            aria-selected={ false }
-                            onMouseDown={() => navigate(query.trim(), false)}
+                            aria-selected={false}
+                            onMouseDown={() => navigate(query.trim())}
                             className="flex items-center gap-3 px-4 py-3.5 cursor-pointer transition-colors bg-zinc-50 hover:bg-zinc-100 text-zinc-950"
                         >
                             <div className="w-8 h-8 rounded-full bg-zinc-950 text-white flex items-center justify-center flex-shrink-0">
@@ -250,7 +332,7 @@ export default function SearchBar({
                                     Eksplor &ldquo;{query.trim()}&rdquo;
                                 </span>
                                 <span className="text-teal-700 text-xs font-medium">
-                                    Lihat tempat eksotis, kuliner & susun itinerary →
+                                    Lihat tempat eksotis, kuliner &amp; susun itinerary →
                                 </span>
                             </div>
                         </li>

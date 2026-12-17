@@ -70,8 +70,8 @@ export default function HomePage() {
                         </p>
                     </div>
 
-                    {/* Integrated search bar */}
-                    <SearchBar isCompact={false} />
+                    {/* Integrated search bar + Live Vibe Check Editorial Insight */}
+                    <SearchBar isCompact={false} showLiveVibe={true} />
                 </div>
 
                 {/* Suggestion chips — horizontal scroll */}

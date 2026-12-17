@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { TripResponse } from '@/types';
 import TripResult from '@/components/business/TripResult';
+import TravelModeView from '@/components/trip/TravelModeView';
 import ChatFab from '@/components/layout/ChatFab';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2, Sparkles, Lock } from 'lucide-react';
 import { useAuth } from '@clerk/nextjs';
 import { toast } from 'sonner';
@@ -18,7 +19,7 @@ import {
 import { handoverAllGuestDraftsToAccount } from '@/lib/guest-handover';
 import { useGuestConversionGate } from '@/hooks/useGuestConversionGate';
 
-export default function PreviewPage() {
+function PreviewPageContent() {
     const [data, setData] = useState<TripResponse | null>(null);
     const [allDrafts, setAllDrafts] = useState<GuestDraftRecord[]>([]);
     const [isHandingOver, setIsHandingOver] = useState(false);
@@ -26,6 +27,8 @@ export default function PreviewPage() {
     const { isLoaded, isSignedIn, userId, getToken } = useAuth();
     const { requireAuthForAction } = useGuestConversionGate();
     const router = useRouter();
+    const searchParams = useSearchParams();
+    const isTravelMode = searchParams.get('mode') === 'travel';
 
     // 1. Load guest draft(s) from localStorage + listen for in-flight SSE logistics updates
     useEffect(() => {
@@ -116,6 +119,10 @@ export default function PreviewPage() {
         );
     }
 
+    if (isTravelMode) {
+        return <TravelModeView data={data} isPreview={true} />;
+    }
+
     return (
         <main className="min-h-screen bg-white relative">
             {/* Guest Mode Top Conversion Bar */}
@@ -176,5 +183,20 @@ export default function PreviewPage() {
             <TripResult data={data} isSavedView={false} />
             <ChatFab tripId={data.trip.id} />
         </main>
+    );
+}
+
+export default function PreviewPage() {
+    return (
+        <Suspense
+            fallback={
+                <div className="min-h-screen flex items-center justify-center bg-white flex-col gap-3">
+                    <Loader2 className="w-7 h-7 animate-spin text-zinc-950" />
+                    <p className="text-zinc-500 text-sm font-medium">Memuat pratinjau perjalananmu...</p>
+                </div>
+            }
+        >
+            <PreviewPageContent />
+        </Suspense>
     );
 }

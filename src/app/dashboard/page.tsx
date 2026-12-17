@@ -258,8 +258,9 @@ function DashboardContent() {
                     </div>
 
                     <SearchBar
-                        placeholder="Ketik kota tujuan (mis. Denpasar, Malang, Tokyo)..."
+                        placeholder="Ketik kota tujuan (mis. Banyuwangi, Malang, Bali)..."
                         buttonLabel="Eksplor →"
+                        showLiveVibe={true}
                     />
                 </section>
 

@@ -82,10 +82,11 @@ export default function ExplorePage() {
                     </p>
                 </div>
 
-                {/* Search Bar */}
+                {/* Search Bar + Live Vibe Check */}
                 <SearchBar
-                    placeholder="Cari kota (mis. Bali, Malang, Tokyo)..."
+                    placeholder="Cari kota (mis. Bali, Banyuwangi, Malang)..."
                     buttonLabel="Cari →"
+                    showLiveVibe={true}
                 />
 
                 {/* Category Filter Pills */}

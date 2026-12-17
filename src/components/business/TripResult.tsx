@@ -162,6 +162,7 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
     }, [itineraryStatus, enrichmentStatus, trip.id]);
 
     const [isUpdating, startUpdateTransition] = useTransition();
+    const [isRefining, setIsRefining] = React.useState(false);
     const [isChatOpen, setIsChatOpen] = React.useState(false);
     const [isOverviewExpanded, setIsOverviewExpanded] = React.useState(false);
 
@@ -483,6 +484,66 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
         });
     };
 
+    const handleRefineItinerary = async (instruction: string): Promise<boolean> => {
+        if (!requireAuthForAction(
+            { type: 'save' },
+            'Masuk gratis untuk menyimpan trip & mengubah jadwal dengan AI ✨'
+        )) {
+            return false;
+        }
+
+        const aiEditsUsed = (currentTrip as any).ai_edits_used || 0;
+        const isPro = subscription?.subscription_tier === 'PRO';
+
+        if (!isPro && aiEditsUsed >= 3) {
+            setUpgradeContent({
+                title: "Kuota Ubah Jadwal AI Tercapai ✨",
+                message: "Kamu sudah memakai 3x ubah jadwal AI gratis di trip ini. Upgrade PRO Trip Pass untuk revisi jadwal tanpa batas!"
+            });
+            setIsUpgradeOpen(true);
+            return false;
+        }
+
+        setIsRefining(true);
+        try {
+            const token = await getToken();
+            const res = await tripService.refineTrip(trip.id, instruction, token);
+            const updatedPlan = res?.data ?? res;
+
+            if (updatedPlan?.itinerary && Array.isArray(updatedPlan.itinerary)) {
+                setCurrentPlan(updatedPlan);
+            }
+
+            const nextQuota = aiEditsUsed + 1;
+            setCurrentTrip(prev => ({ ...(prev as any), ai_edits_used: nextQuota } as Trip));
+
+            toast.success("Jadwal berhasil diperbarui oleh Miru AI ✨");
+            if (!isPro) {
+                const left = Math.max(0, 3 - nextQuota);
+                if (left > 0) {
+                    toast.info(`Tersisa ${left}x ubah jadwal AI gratis di trip ini`);
+                }
+            }
+            return true;
+        } catch (err: any) {
+            console.error("[TripResult] Refine error:", err);
+            if (err?.response?.status === 403 || err?.response?.data?.code === 'refine_limit_reached') {
+                setUpgradeContent({
+                    title: "Kuota Ubah Jadwal AI Tercapai ✨",
+                    message: err?.response?.data?.message || "Upgrade PRO Trip Pass untuk ubah jadwal tanpa batas!",
+                });
+                setIsUpgradeOpen(true);
+                return false;
+            }
+            toast.error("Gagal memperbarui jadwal", {
+                description: err?.response?.data?.message || "Silakan coba lagi beberapa saat.",
+            });
+            return false;
+        } finally {
+            setIsRefining(false);
+        }
+    };
+
     const handleSaveTrigger = () => {
         const saveBtn = document.getElementById('save-trip-btn');
         if (saveBtn) {
@@ -630,6 +691,9 @@ export default function TripResult({ data, isSavedView = false }: TripResultProp
                                     onReplace={handleReplace}
                                     onDelete={handleDelete}
                                     onAddBelow={handleAddBelow}
+                                    onRefine={handleRefineItinerary}
+                                    isRefining={isRefining}
+                                    isPro={subscription?.subscription_tier === 'PRO'}
                                     selectedActivityId={selectedActivityId}
                                     onActivitySelect={setSelectedActivityId}
                                     isEnriching={enrichmentStatus === 'enriching'}

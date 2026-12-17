@@ -1,9 +1,22 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { TripResponse, ItineraryItem, Activity } from '@/types';
 import { useRouter } from 'next/navigation';
-import { MapPin, CheckCircle2, ChevronDown, ChevronUp, List, Map } from 'lucide-react';
+import {
+    MapPin,
+    CheckCircle2,
+    ChevronDown,
+    ChevronUp,
+    List,
+    Map,
+    Lock,
+    Sparkles,
+    ExternalLink,
+} from 'lucide-react';
+import TripMap from '@/components/business/trip-result/TripMap';
+import UpgradeModal from '@/components/ui/UpgradeModal';
+import { useSubscription } from '@/hooks/useSubscription';
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -63,65 +76,42 @@ function todLabel(time: string): { label: string; emoji: string; color: string }
     return { label: time, emoji: '📍', color: 'rgba(255,255,255,0.5)' };
 }
 
-// ─── Map placeholder view ──────────────────────────────────────────────────────
-
-function MapView({ activities, dayIdx }: { activities: Activity[]; dayIdx: number }) {
-    return (
-        <div className="relative flex-1 flex flex-col items-center justify-center" style={{ background: '#0A1A14', minHeight: 400 }}>
-            {/* Grid lines */}
-            <div className="absolute inset-0 opacity-10 pointer-events-none">
-                {[30, 45, 60].map(y => (
-                    <div key={y} className="absolute w-full" style={{ top: `${y}%`, height: 1, background: '#0D9488' }} />
-                ))}
-                {[30, 60].map(x => (
-                    <div key={x} className="absolute h-full" style={{ left: `${x}%`, width: 1, background: '#0D9488' }} />
-                ))}
-            </div>
-            {/* Pins */}
-            {activities.slice(0, 5).map((act, i) => {
-                const positions = [
-                    { top: '35%', left: '38%' },
-                    { top: '42%', left: '52%' },
-                    { top: '55%', left: '44%' },
-                    { top: '48%', left: '65%' },
-                    { top: '62%', left: '57%' },
-                ];
-                const pos = positions[i] || { top: `${40 + i * 5}%`, left: `${40 + i * 5}%` };
-                return (
-                    <div key={i} className="absolute flex items-center justify-center w-7 h-7 rounded-full text-white text-xs font-bold"
-                        style={{ ...pos, background: '#0D9488', border: '2px solid white', boxShadow: '0 2px 8px rgba(0,0,0,0.5)' }}>
-                        {i + 1}
-                    </div>
-                );
-            })}
-            <p className="text-white/20 text-xs mt-auto mb-3">Peta placeholder</p>
-        </div>
-    );
-}
-
 // ─── Main Component ────────────────────────────────────────────────────────────
 
 interface Props {
     data: TripResponse;
+    isPreview?: boolean;
 }
 
 type TabView = 'activities' | 'map';
 
-export default function TravelModeView({ data }: Props) {
+export default function TravelModeView({ data, isPreview = false }: Props) {
     const router = useRouter();
+    const { subscription } = useSubscription();
+    const isPro = subscription?.subscription_tier === 'PRO';
+
     const { trip, plan } = data;
     const tripId = trip.id;
     const destination = trip.destination;
     const itinerary: ItineraryItem[] = plan?.itinerary ?? [];
 
-    const todayIdx = getTodayDayIndex(trip.start_date);
-    const activeDayIdx = Math.min(todayIdx, Math.max(0, itinerary.length - 1));
-
+    const todayIdx = Math.min(getTodayDayIndex(trip.start_date), Math.max(0, itinerary.length - 1));
+    // Default to Day 1 (index 0) for FREE users so they always enter the free teaser cleanly
+    const [selectedDayIdx, setSelectedDayIdx] = useState<number>(0);
     const [checkedIn, setCheckedIn] = useState<Set<string>>(new Set());
     const [listExpanded, setListExpanded] = useState(false);
     const [activeTab, setActiveTab] = useState<TabView>('activities');
+    const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
+    const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
     const [hydrated, setHydrated] = useState(false);
+
+    // Sync to today's day automatically for PRO users once subscription status loads
+    useEffect(() => {
+        if (isPro && todayIdx > 0) {
+            setSelectedDayIdx(todayIdx);
+        }
+    }, [isPro, todayIdx]);
 
     useEffect(() => {
         setCheckedIn(loadCheckins(tripId));
@@ -142,8 +132,13 @@ export default function TravelModeView({ data }: Props) {
         });
     }, []);
 
+    const activeDayIdx = Math.min(selectedDayIdx, Math.max(0, itinerary.length - 1));
     const currentDay = itinerary[activeDayIdx];
+    const activeDayNum = currentDay?.day ?? activeDayIdx + 1;
+    const isDayLocked = !isPro && activeDayIdx >= 1;
     const activities = currentDay?.activities ?? [];
+
+    const activeDaySet = useMemo(() => new Set<number>([activeDayNum]), [activeDayNum]);
 
     // SEKARANG = first non-checked activity
     const nowIdx = activities.findIndex((_, i) => !checkedIn.has(actKey(activeDayIdx, i)));
@@ -166,18 +161,34 @@ export default function TravelModeView({ data }: Props) {
         return d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
     })();
 
+    const handleExitTravelMode = () => {
+        if (isPreview) {
+            router.push('/trips/preview');
+        } else {
+            router.push(`/trips/${tripId}`);
+        }
+    };
+
     return (
+        <>
         <div className="min-h-screen flex flex-col" style={{ background: '#07111F', fontFamily: 'var(--font-sans)' }}>
             <div className="max-w-md mx-auto w-full flex flex-col min-h-screen relative">
 
                 {/* ── HEADER ──────────────────────────────────────────────── */}
                 <div className="px-[1.1rem] pt-[1.1rem] pb-3" style={{ borderBottom: '0.5px solid rgba(255,255,255,0.08)' }}>
-                    <div className="flex items-start justify-between">
-                        <div>
-                            <p className="text-[10px] font-semibold tracking-[1.2px] mb-[3px]" style={{ color: '#0D9488' }}>
-                                TRAVEL MODE
-                            </p>
-                            <p className="text-[20px] font-bold text-white leading-tight mb-[2px]">
+                    <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                            <div className="flex items-center gap-2 mb-[3px]">
+                                <p className="text-[10px] font-semibold tracking-[1.2px]" style={{ color: '#0D9488' }}>
+                                    TRAVEL MODE
+                                </p>
+                                {!isPro && (
+                                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-300 border border-teal-500/30">
+                                        Hari 1 Gratis
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-[20px] font-bold text-white leading-tight mb-[2px] truncate">
                                 {plan?.tagline || destination}
                             </p>
                             <p className="text-[12px]" style={{ color: 'rgba(255,255,255,0.5)' }}>
@@ -185,42 +196,125 @@ export default function TravelModeView({ data }: Props) {
                             </p>
                         </div>
                         <button
-                            onClick={() => router.push(`/trips/${tripId}`)}
-                            className="mt-[2px] rounded-lg text-[10px] px-[10px] py-[5px] whitespace-nowrap transition-colors hover:bg-white/10"
+                            onClick={handleExitTravelMode}
+                            className="mt-[2px] rounded-lg text-[11px] font-semibold px-[10px] py-[6px] whitespace-nowrap transition-colors hover:bg-white/15"
                             style={{
-                                background: 'rgba(255,255,255,0.06)',
-                                color: 'rgba(255,255,255,0.4)',
-                                border: '0.5px solid rgba(255,255,255,0.1)',
+                                background: 'rgba(255,255,255,0.08)',
+                                color: 'rgba(255,255,255,0.7)',
+                                border: '0.5px solid rgba(255,255,255,0.14)',
                             }}
                         >
                             Keluar
                         </button>
                     </div>
+
+                    {/* ── DAY SWITCHER (Hari 1 Free Teaser · Hari 2+ PRO) ── */}
+                    {itinerary.length > 1 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pt-3 pb-0.5 scrollbar-none">
+                            {itinerary.map((dayItem, idx) => {
+                                const isActive = idx === activeDayIdx;
+                                const locked = !isPro && idx >= 1;
+                                return (
+                                    <button
+                                        key={dayItem.day ?? idx}
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedDayIdx(idx);
+                                            setSelectedActivityId(null);
+                                        }}
+                                        className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all"
+                                        style={{
+                                            background: isActive
+                                                ? '#0D9488'
+                                                : locked
+                                                ? 'rgba(255,255,255,0.04)'
+                                                : 'rgba(255,255,255,0.08)',
+                                            color: isActive
+                                                ? '#FFFFFF'
+                                                : locked
+                                                ? 'rgba(255,255,255,0.45)'
+                                                : 'rgba(255,255,255,0.75)',
+                                            border: isActive
+                                                ? '1px solid #14B8A6'
+                                                : '1px solid rgba(255,255,255,0.1)',
+                                        }}
+                                    >
+                                        <span>Hari {dayItem.day ?? idx + 1}</span>
+                                        {locked && <Lock className="w-3 h-3 text-teal-400" />}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
                 </div>
 
-                {/* ── PROGRESS BAR ────────────────────────────────────────── */}
-                <div className="px-[1.1rem] py-[0.65rem]" style={{ borderBottom: '0.5px solid rgba(255,255,255,0.06)' }}>
-                    <div className="flex justify-between items-center mb-[6px]">
-                        <p className="text-[11px]" style={{ color: 'rgba(255,255,255,0.5)' }}>
-                            Aktivitas{' '}
-                            <span className="text-white font-semibold">{doneActs}</span>{' '}
-                            dari {totalActs} hari ini
-                        </p>
-                        <p className="text-[11px]" style={{ color: 'rgba(255,255,255,0.4)' }}>
-                            {totalActs - doneActs} lagi
-                        </p>
+                {/* ── PROGRESS BAR (Only on unlocked days) ───────────────── */}
+                {!isDayLocked && (
+                    <div className="px-[1.1rem] py-[0.65rem]" style={{ borderBottom: '0.5px solid rgba(255,255,255,0.06)' }}>
+                        <div className="flex justify-between items-center mb-[6px]">
+                            <p className="text-[11px]" style={{ color: 'rgba(255,255,255,0.5)' }}>
+                                Aktivitas{' '}
+                                <span className="text-white font-semibold">{doneActs}</span>{' '}
+                                dari {totalActs} hari ini
+                            </p>
+                            <p className="text-[11px]" style={{ color: 'rgba(255,255,255,0.4)' }}>
+                                {totalActs - doneActs} lagi
+                            </p>
+                        </div>
+                        <div className="h-1 rounded-full overflow-hidden" style={{ background: 'rgba(255,255,255,0.08)' }}>
+                            <div
+                                className="h-full rounded-full transition-all duration-500"
+                                style={{ width: `${progressPct}%`, background: '#0D9488' }}
+                            />
+                        </div>
                     </div>
-                    <div className="h-1 rounded-full overflow-hidden" style={{ background: 'rgba(255,255,255,0.08)' }}>
-                        <div
-                            className="h-full rounded-full transition-all duration-500"
-                            style={{ width: `${progressPct}%`, background: '#0D9488' }}
-                        />
-                    </div>
-                </div>
+                )}
 
                 {/* ── CONTENT AREA ────────────────────────────────────────── */}
-                {activeTab === 'activities' ? (
-                    <div className="flex-1 overflow-y-auto pb-20 px-4 pt-4 space-y-4">
+                {isDayLocked ? (
+                    <div className="flex-1 flex flex-col items-center justify-center px-5 pb-24 text-center">
+                        <div
+                            className="w-full rounded-2xl p-6 space-y-4"
+                            style={{
+                                background: 'rgba(255,255,255,0.04)',
+                                border: '1px solid rgba(20,184,166,0.28)',
+                            }}
+                        >
+                            <div className="w-12 h-12 rounded-2xl bg-teal-500/15 border border-teal-400/30 flex items-center justify-center mx-auto">
+                                <Lock className="w-5 h-5 text-teal-400" />
+                            </div>
+                            <div className="space-y-1.5">
+                                <p className="text-[10px] font-bold uppercase tracking-widest text-teal-400">
+                                    FITUR PRO TRIP PASS
+                                </p>
+                                <h3 className="text-lg font-bold text-white leading-snug">
+                                    Buka Travel Mode Hari ke-{activeDayNum} &amp; seterusnya
+                                </h3>
+                                <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.6)' }}>
+                                    Travel Mode Hari ke-1 tersedia gratis sebagai pratinjau. Aktifkan PRO Trip Pass untuk akses navigasi Hari-H, check-in aktivitas, dan peta rute interaktif di semua hari perjalananmu.
+                                </p>
+                            </div>
+                            <div className="pt-1 space-y-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowUpgradeModal(true)}
+                                    className="w-full py-3.5 px-4 rounded-xl bg-teal-500 hover:bg-teal-400 text-zinc-950 font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+                                >
+                                    <Sparkles className="w-4 h-4" />
+                                    <span>Aktifkan PRO Trip Pass →</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedDayIdx(0)}
+                                    className="w-full py-2.5 text-xs font-semibold text-zinc-400 hover:text-white transition-colors"
+                                >
+                                    Kembali ke Hari 1 (Gratis)
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                ) : activeTab === 'activities' ? (
+                    <div className="flex-1 overflow-y-auto pb-24 px-4 pt-4 space-y-4">
 
                         {/* SEKARANG */}
                         {nowActivity ? (
@@ -260,7 +354,7 @@ export default function TravelModeView({ data }: Props) {
                                 onClick={() => setListExpanded(v => !v)}
                             >
                                 <p className="text-[13px] font-medium" style={{ color: 'rgba(255,255,255,0.7)' }}>
-                                    Semua aktivitas hari ini
+                                    Semua aktivitas Hari {activeDayNum}
                                 </p>
                                 {listExpanded
                                     ? <ChevronUp className="w-4 h-4" style={{ color: 'rgba(255,255,255,0.35)' }} />
@@ -326,9 +420,63 @@ export default function TravelModeView({ data }: Props) {
                         </div>
                     </div>
                 ) : (
-                    /* MAP TAB */
-                    <div className="flex-1 relative overflow-hidden">
-                        <MapView activities={activities} dayIdx={activeDayIdx} />
+                    /* REAL TRIPMAP TAB */
+                    <div className="flex-1 flex flex-col pb-20 px-4 pt-3 gap-3">
+                        <div className="w-full h-[380px] rounded-2xl overflow-hidden border border-white/10 shadow-xl">
+                            <TripMap
+                                itinerary={itinerary}
+                                destination={destination}
+                                selectedActivityId={selectedActivityId}
+                                onActivitySelect={setSelectedActivityId}
+                                activeDays={activeDaySet}
+                            />
+                        </div>
+
+                        {/* Interactive Stop Strip for quick map focus & direct Google Maps launch */}
+                        <div className="space-y-2 pb-4">
+                            <p className="text-[10px] font-semibold uppercase tracking-[1px]" style={{ color: 'rgba(255,255,255,0.45)' }}>
+                                Titik Rute Hari {activeDayNum} ({activities.length} lokasi)
+                            </p>
+                            <div className="space-y-2">
+                                {activities.map((act, idx) => {
+                                    const pinId = `${activeDayNum}-${idx}`;
+                                    const isSelected = selectedActivityId === pinId;
+                                    return (
+                                        <div
+                                            key={pinId}
+                                            onClick={() => setSelectedActivityId(isSelected ? null : pinId)}
+                                            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl cursor-pointer transition-all"
+                                            style={{
+                                                background: isSelected ? 'rgba(13,148,136,0.2)' : 'rgba(255,255,255,0.04)',
+                                                border: isSelected ? '1px solid #14B8A6' : '0.5px solid rgba(255,255,255,0.08)',
+                                            }}
+                                        >
+                                            <span className="w-6 h-6 rounded-full bg-teal-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                                                {idx + 1}
+                                            </span>
+                                            <div className="flex-1 min-w-0">
+                                                <p className="text-xs font-semibold text-white truncate">
+                                                    {act.place_name || act.activity}
+                                                </p>
+                                                <p className="text-[11px]" style={{ color: 'rgba(255,255,255,0.45)' }}>
+                                                    {act.time}
+                                                </p>
+                                            </div>
+                                            <a
+                                                href={getMapsUrl(act, destination)}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-teal-300 transition-colors"
+                                            >
+                                                <span>Maps</span>
+                                                <ExternalLink className="w-3 h-3" />
+                                            </a>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
                     </div>
                 )}
 
@@ -365,6 +513,14 @@ export default function TravelModeView({ data }: Props) {
 
             </div>
         </div>
+
+        <UpgradeModal
+            isOpen={showUpgradeModal}
+            onClose={() => setShowUpgradeModal(false)}
+            title="Buka Travel Mode Penuh ✨"
+            message="Nikmati navigasi Hari-H, check-in aktivitas, dan peta rute harian untuk Hari ke-2 hingga akhir perjalanan dengan PRO Trip Pass."
+        />
+        </>
     );
 }
 

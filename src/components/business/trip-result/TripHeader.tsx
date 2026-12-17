@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Share2, ChevronLeft, Loader2, Sparkles, Trash2, Printer } from 'lucide-react';
+import { Share2, ChevronLeft, Loader2, Sparkles, Trash2, Printer, Navigation } from 'lucide-react';
 import { TripResponse, UserPreferences } from '@/types';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -285,19 +285,36 @@ export default function TripHeader({
                 {activePlan?.tagline || trip.destination || 'Perjalananku'}
             </h1>
 
-            {/* Chips */}
-            {chips.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                    {chips.map((chip, i) => (
-                        <span
-                            key={i}
-                            className="text-xs font-semibold text-zinc-700 bg-zinc-100 border border-zinc-200/80 px-3 py-1 rounded-full"
-                        >
-                            {chip}
-                        </span>
-                    ))}
-                </div>
-            )}
+            {/* Chips + Masuk Travel Mode CTA */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+                {chips.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                        {chips.map((chip, i) => (
+                            <span
+                                key={i}
+                                className="text-xs font-semibold text-zinc-700 bg-zinc-100 border border-zinc-200/80 px-3 py-1 rounded-full"
+                            >
+                                {chip}
+                            </span>
+                        ))}
+                    </div>
+                )}
+
+                <button
+                    type="button"
+                    onClick={() => {
+                        if (isHistoryView) {
+                            router.push(`/trips/${trip.id}?mode=travel`);
+                        } else {
+                            router.push('/trips/preview?mode=travel');
+                        }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white text-xs font-bold shadow-sm transition-all"
+                >
+                    <Navigation className="w-3.5 h-3.5" />
+                    <span>Masuk Travel Mode</span>
+                </button>
+            </div>
         </div>
         <UpgradeModal isOpen={showUpgrade} onClose={() => setShowUpgrade(false)} />
         </>
